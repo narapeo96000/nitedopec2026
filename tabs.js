@@ -5,6 +5,7 @@ let STATE = { answers: {}, notes: {}, multibasic: {}, multiVals: {}, basic: {}, 
 let EDIT_ROW = null;
 let AREA_FORM_STATE = {};
 let AREA_ACTIVE_SCHOOL = '';
+let AREA_EDIT_ROW = null;
 let FORM_DIRTY = false;
 
 function markFormDirty() {
@@ -448,8 +449,11 @@ async function showAreaEvaluation() {
   // โหลดรายละเอียดรายการล่าสุดจาก AREA_EVALUATIONS ก่อนสร้างฟอร์ม
   // เพื่อให้ข้อมูลเดิมกลับมาแสดงในช่องกรอก คะแนน และหมายเหตุ
   const history = await post('getAreaEvaluations', SELECTED.id);
-  const latestDetails = history && history.success && Array.isArray(history.data) && history.data.length
-    ? history.data[0].details
+  const selectedHistory = history && history.success && Array.isArray(history.data)
+    ? (AREA_EDIT_ROW ? history.data.find(x => Number(x.row) === Number(AREA_EDIT_ROW)) : history.data[0])
+    : null;
+  const latestDetails = selectedHistory
+    ? selectedHistory.details
     : null;
   if (latestDetails && typeof latestDetails === 'object') {
     AREA_FORM_STATE = JSON.parse(JSON.stringify(latestDetails));
@@ -497,15 +501,25 @@ async function showAreaEvaluation() {
   wrap.querySelectorAll('[data-area-score]').forEach(x=>x.addEventListener('change',()=>{AREA_FORM_STATE.ratings=AREA_FORM_STATE.ratings||{};AREA_FORM_STATE.ratings[x.dataset.areaScore]=x.value; markFormDirty();}));
   wrap.querySelectorAll('[data-area-note]').forEach(x=>x.addEventListener('input',()=>{AREA_FORM_STATE.notes=AREA_FORM_STATE.notes||{};AREA_FORM_STATE.notes[x.dataset.areaNote]=x.value; markFormDirty();}));
   const hw = $('#areaHistory');
-  hw.innerHTML = history && history.success && history.data.length ? `<table class="tb"><thead><tr><th>วันที่บันทึก</th><th>วันที่นิเทศ</th><th>ผู้นิเทศ</th></tr></thead><tbody>${history.data.map(x=>`<tr><td>${esc(x.timestamp)}</td><td>${esc(x.evalDate||'—')}</td><td>${esc(x.supervisor||'—')}</td></tr>`).join('')}</tbody></table>` : `<div class="empty">ยังไม่มีประวัติแบบนิเทศนี้สำหรับสถานศึกษาที่เลือก</div>`;
+  hw.innerHTML = history && history.success && history.data.length ? `<table class="tb"><thead><tr><th>วันที่บันทึก</th><th>วันที่นิเทศ</th><th>ผู้นิเทศ</th><th>จัดการ</th></tr></thead><tbody>${history.data.map(x=>`<tr><td>${esc(x.timestamp)}</td><td>${esc(x.evalDate||'—')}</td><td>${esc(x.supervisor||'—')}</td><td><button type="button" class="btn btn-mini" onclick="editAreaEvaluation(${Number(x.row)})">✏️ แก้ไข</button></td></tr>`).join('')}</tbody></table>` : `<div class="empty">ยังไม่มีประวัติแบบนิเทศนี้สำหรับสถานศึกษาที่เลือก</div>`;
+}
+
+async function editAreaEvaluation(row) {
+  if (!SELECTED || !row) return;
+  if (!confirmDiscardChanges()) return;
+  setFormClean();
+  AREA_EDIT_ROW = Number(row);
+  await showAreaEvaluation();
 }
 
 async function saveAreaEvaluation() {
   if (!SELECTED) { toast('กรุณาเลือกสถานศึกษาก่อน', false); return; }
   const payload = { id: SELECTED.id, name: SELECTED.name, supervisor: CURRENT_USER ? CURRENT_USER.fname + ' (' + CURRENT_USER.username + ')' : '', details: AREA_FORM_STATE };
   if (!Object.keys(payload.details.ratings || {}).length) { toast('กรุณาให้คะแนนอย่างน้อย 1 ข้อ', false); return; }
-  const res = await post('saveAreaEvaluation', payload);
-  if (res && res.success) { setFormClean(); toast(res.message || 'บันทึกแบบนิเทศแล้ว', true); showAreaEvaluation(); }
+  const action = AREA_EDIT_ROW ? 'updateAreaEvaluation' : 'saveAreaEvaluation';
+  if (AREA_EDIT_ROW) payload.editRow = AREA_EDIT_ROW;
+  const res = await post(action, payload);
+  if (res && res.success) { setFormClean(); AREA_EDIT_ROW = null; toast(res.message || 'บันทึกแบบนิเทศแล้ว', true); showAreaEvaluation(); }
   else toast((res && res.message) || 'บันทึกไม่สำเร็จ', false);
 }
 
