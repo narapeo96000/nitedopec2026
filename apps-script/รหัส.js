@@ -107,6 +107,8 @@ function doPost(e) {
       res = getAreaEvaluations(payload);
     } else if (action === 'saveAreaEvaluation') {
       res = saveAreaEvaluation(payload);
+    } else if (action === 'updateAreaEvaluation') {
+      res = updateAreaEvaluation(payload);
     } else if (action === 'saveSchoolPin') {
       res = saveSchoolPin(payload);
     } else if (action === 'deleteSchoolEvaluation') {
@@ -907,6 +909,7 @@ function getAreaEvaluations(id) {
       let details = {};
       try { details = JSON.parse(rows[i][5] || '{}'); } catch (e) {}
       list.push({
+        row: i + 2,
         timestamp: formatDate(rows[i][0]),
         evalDate: details.visitDate || '',
         supervisor: rows[i][4] || '',
@@ -928,4 +931,22 @@ function saveAreaEvaluation(payload) {
   const sheet = ensureAreaEvaluationsSheet();
   sheet.appendRow([new Date(), id, name, details.visitDate || '', String(p.supervisor || ''), JSON.stringify(details)]);
   return { success: true, message: 'บันทึกแบบนิเทศทั่วไประดับพื้นที่เรียบร้อยแล้ว' };
+}
+
+function updateAreaEvaluation(payload) {
+  const p = (typeof payload === 'object' && payload !== null) ? payload : {};
+  const id = String(p.id || '').trim();
+  const name = String(p.name || '').trim();
+  const row = Number(p.editRow || 0);
+  const details = p.details || {};
+  if (!id || !name) return { success: false, message: 'กรุณาเลือกสถานศึกษา' };
+  if (!row || row < 2) return { success: false, message: 'ไม่พบรายการ AREA_EVALUATIONS ที่ต้องการแก้ไข' };
+  if (!details.ratings || !Object.keys(details.ratings).length) return { success: false, message: 'กรุณาให้คะแนนอย่างน้อย 1 ข้อ' };
+  const sheet = ensureAreaEvaluationsSheet();
+  if (row > sheet.getLastRow()) return { success: false, message: 'ไม่พบรายการ AREA_EVALUATIONS ที่ต้องการแก้ไข' };
+  const oldId = String(sheet.getRange(row, 2).getValue() || '').trim();
+  if (oldId !== id) return { success: false, message: 'รายการนี้ไม่ตรงกับสถานศึกษาที่เลือก' };
+  backupSheetRow(sheet, row, 'แก้ไขแบบนิเทศทั่วไประดับพื้นที่', String(p.supervisor || ''), id);
+  sheet.getRange(row, 1, 1, AREA_EVALUATION_HEADERS.length).setValues([[new Date(), id, name, details.visitDate || '', String(p.supervisor || ''), JSON.stringify(details)]]);
+  return { success: true, message: 'แก้ไขแบบนิเทศทั่วไประดับพื้นที่เรียบร้อยแล้ว' };
 }
