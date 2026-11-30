@@ -432,7 +432,9 @@ function areaTextField(key, label, value, type) {
 }
 
 async function showAreaEvaluation() {
+  const wasDirty = hasUnsavedChanges();
   if (!confirmDiscardChanges()) return;
+  if (wasDirty) setFormClean();
   switchTab('tab-area');
   const wrap = $('#areaWrap');
   if (!SELECTED) {
@@ -441,6 +443,17 @@ async function showAreaEvaluation() {
   }
   if (AREA_ACTIVE_SCHOOL !== SELECTED.id) {
     AREA_ACTIVE_SCHOOL = SELECTED.id;
+    AREA_FORM_STATE = {};
+  }
+  // โหลดรายละเอียดรายการล่าสุดจาก AREA_EVALUATIONS ก่อนสร้างฟอร์ม
+  // เพื่อให้ข้อมูลเดิมกลับมาแสดงในช่องกรอก คะแนน และหมายเหตุ
+  const history = await post('getAreaEvaluations', SELECTED.id);
+  const latestDetails = history && history.success && Array.isArray(history.data) && history.data.length
+    ? history.data[0].details
+    : null;
+  if (latestDetails && typeof latestDetails === 'object') {
+    AREA_FORM_STATE = JSON.parse(JSON.stringify(latestDetails));
+  } else if (!hasUnsavedChanges()) {
     AREA_FORM_STATE = {};
   }
   const form = SCHOOLS.find(s => s.id === SELECTED.id) || SELECTED;
@@ -483,7 +496,6 @@ async function showAreaEvaluation() {
   wrap.querySelectorAll('[data-area-type]').forEach(x=>x.addEventListener('change',()=>{AREA_FORM_STATE.formTypes=Array.from(wrap.querySelectorAll('[data-area-type]:checked')).map(c=>types[Number(c.dataset.areaType)].value); markFormDirty();}));
   wrap.querySelectorAll('[data-area-score]').forEach(x=>x.addEventListener('change',()=>{AREA_FORM_STATE.ratings=AREA_FORM_STATE.ratings||{};AREA_FORM_STATE.ratings[x.dataset.areaScore]=x.value; markFormDirty();}));
   wrap.querySelectorAll('[data-area-note]').forEach(x=>x.addEventListener('input',()=>{AREA_FORM_STATE.notes=AREA_FORM_STATE.notes||{};AREA_FORM_STATE.notes[x.dataset.areaNote]=x.value; markFormDirty();}));
-  const history = await post('getAreaEvaluations', SELECTED.id);
   const hw = $('#areaHistory');
   hw.innerHTML = history && history.success && history.data.length ? `<table class="tb"><thead><tr><th>วันที่บันทึก</th><th>วันที่นิเทศ</th><th>ผู้นิเทศ</th></tr></thead><tbody>${history.data.map(x=>`<tr><td>${esc(x.timestamp)}</td><td>${esc(x.evalDate||'—')}</td><td>${esc(x.supervisor||'—')}</td></tr>`).join('')}</tbody></table>` : `<div class="empty">ยังไม่มีประวัติแบบนิเทศนี้สำหรับสถานศึกษาที่เลือก</div>`;
 }
