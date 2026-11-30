@@ -445,6 +445,7 @@ async function showAreaEvaluation() {
   if (AREA_ACTIVE_SCHOOL !== SELECTED.id) {
     AREA_ACTIVE_SCHOOL = SELECTED.id;
     AREA_FORM_STATE = {};
+    AREA_EDIT_ROW = null;
   }
   // โหลดรายละเอียดรายการล่าสุดจาก AREA_EVALUATIONS ก่อนสร้างฟอร์ม
   // เพื่อให้ข้อมูลเดิมกลับมาแสดงในช่องกรอก คะแนน และหมายเหตุ
@@ -473,7 +474,10 @@ async function showAreaEvaluation() {
     if (value === 'การศึกษาสงเคราะห์') return formValue.includes('สงเคราะห์');
     return !formValue.includes('ควบคู่') && !formValue.includes('สงเคราะห์');
   };
-  wrap.innerHTML = `<div class="panel-head"><h2>🧭 แบบนิเทศทั่วไประดับพื้นที่</h2></div>
+  const areaEditBanner = AREA_EDIT_ROW
+    ? `<span class="hint" style="color:#92400e">กำลังแก้ไขรายการย้อนหลัง แถวที่ ${AREA_EDIT_ROW}</span><button type="button" class="btn btn-mini" onclick="cancelAreaEdit()">ยกเลิกแก้ไข</button>`
+    : '';
+  wrap.innerHTML = `<div class="panel-head"><h2>🧭 แบบนิเทศทั่วไประดับพื้นที่</h2><div class="panel-actions">${areaEditBanner}</div></div>
     <div class="note" style="background:#ecfeff;border-left:4px solid #0e7490">แบบนิเทศนี้เป็นเครื่องมือแยกสำหรับการนิเทศระดับพื้นที่ อ้างอิงคู่มือ หน้า 11–13 โดยข้อมูลจะบันทึกแยกจากแบบนิเทศเดิม</div>
     <div class="form-wrap area-form">
       <div class="grp"><div class="grp-h">1. ข้อมูลทั่วไป</div><div class="area-grid">
@@ -509,6 +513,13 @@ async function editAreaEvaluation(row) {
   if (!confirmDiscardChanges()) return;
   setFormClean();
   AREA_EDIT_ROW = Number(row);
+  await showAreaEvaluation();
+}
+
+async function cancelAreaEdit() {
+  if (!confirmDiscardChanges()) return;
+  AREA_EDIT_ROW = null;
+  setFormClean();
   await showAreaEvaluation();
 }
 
@@ -1020,7 +1031,7 @@ function showInfo() {
     <p>ที่เมนู <b>📎 ไฟล์/หลักฐาน</b> รองรับ JPG, JPEG, PNG, PDF, Word และ Excel ขนาดไม่เกิน <b>8MB ต่อไฟล์</b> ไฟล์จะเก็บใน Drive โฟลเดอร์ <b>opec-uploads</b> แยกตามรหัสโรงเรียน</p>
     <h4>8. เมนูประวัติและสถิติ</h4>
     <p><b>📜 ประวัติการนิเทศ</b> ใช้ตรวจรายการที่เคยบันทึก และ <b>📊 สถิติระบบ</b> ใช้ดูจำนวนสถานศึกษา บุคลากร ผู้เรียน และจำนวนครั้งที่นิเทศ</p>
-    <p>ในส่วน <b>ประวัติแบบนิเทศทั่วไประดับพื้นที่</b> กดปุ่ม <b>✏️ แก้ไข</b> เพื่อโหลดข้อมูลเดิมกลับเข้าแบบฟอร์ม แก้ไขแล้วกดบันทึก ระบบจะอัปเดตแถวเดิมและสำรองข้อมูลก่อนแก้ไข</p>
+    <p>ในส่วน <b>ประวัติแบบนิเทศทั่วไประดับพื้นที่</b> กดปุ่ม <b>✏️ แก้ไข</b> เพื่อโหลดข้อมูลเดิมกลับเข้าแบบฟอร์ม แก้ไขแล้วกดบันทึก ระบบจะอัปเดตแถวเดิมและสำรองข้อมูลก่อนแก้ไข หากไม่ต้องการแก้ไขต่อ ให้กด <b>ยกเลิกแก้ไข</b></p>
     <p><b>กรณีอัปโหลดไม่ได้:</b> ให้แจ้งผู้ดูแลระบบตรวจสิทธิ์ Google Drive ของบัญชีผู้เผยแพร่ระบบก่อนทดลองใหม่</p>
     <h4>📘 คู่มือฉบับสมบูรณ์</h4>
     <p>ดาวน์โหลดคู่มือพร้อมคำอธิบายและภาพประกอบ: <a href="คู่มือการใช้งานระบบนิเทศออนไลน์_ฉบับสมบูรณ์.pdf" target="_blank" rel="noopener">PDF</a> · <a href="คู่มือการใช้งานระบบนิเทศออนไลน์_ฉบับสมบูรณ์.docx" target="_blank" rel="noopener">Word</a></p>
