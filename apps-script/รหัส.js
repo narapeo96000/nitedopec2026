@@ -906,7 +906,12 @@ function getAreaEvaluations(id) {
       if (String(rows[i][1]).trim() !== schoolId) continue;
       let details = {};
       try { details = JSON.parse(rows[i][5] || '{}'); } catch (e) {}
-      list.push({ timestamp: formatDate(rows[i][0]), evalDate: details.visitDate || '', supervisor: rows[i][4] || '' });
+      list.push({
+        timestamp: formatDate(rows[i][0]),
+        evalDate: details.visitDate || '',
+        supervisor: rows[i][4] || '',
+        details
+      });
     }
   }
   list.sort((a, b) => a.timestamp < b.timestamp ? 1 : -1);
