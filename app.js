@@ -1429,28 +1429,72 @@ function printPreviewNow() {
   window.print();
 }
 
+function selectedPrintReportMode() {
+  const preview = document.getElementById('printPreview');
+  if (!preview) return 'all';
+  const all = preview.querySelector('[data-report-mode="all"]')?.checked;
+  const full = preview.querySelector('[data-report-mode="full"]')?.checked;
+  const general = preview.querySelector('[data-report-mode="general"]')?.checked;
+  if (all || (full && general) || (!full && !general)) return 'all';
+  return full ? 'full' : 'general';
+}
+
+function renderPrintPreviewSections(mode) {
+  const ids = mode === 'full'
+    ? ['tab-1','tab-2','tab-3','tab-4','tab-5','tab-6','tab-7']
+    : mode === 'general' ? ['tab-area']
+      : ['tab-1','tab-2','tab-3','tab-4','tab-5','tab-6','tab-7','tab-area'];
+  const sections = ids.map(id => document.getElementById(id))
+    .filter(panel => panel && panel.textContent.trim() && !panel.querySelector('.empty'))
+    .map(panel => cloneReportPanel(panel).outerHTML)
+    .join('');
+  const score = document.getElementById('scoreBar');
+  const scoreHtml = mode === 'general' || !score || !score.textContent.trim() ? '' : cloneReportPanel(score).outerHTML;
+  const host = document.querySelector('#printPreviewSections');
+  const scoreHost = document.querySelector('#printPreviewScore');
+  if (host) host.innerHTML = sections || '<div class="preview-empty">ยังไม่มีข้อมูลสำหรับรายงานแบบที่เลือก</div>';
+  if (scoreHost) scoreHost.innerHTML = scoreHtml;
+}
+
+function changePrintReportMode(changed) {
+  const preview = document.getElementById('printPreview');
+  if (!preview) return;
+  const all = preview.querySelector('[data-report-mode="all"]');
+  const full = preview.querySelector('[data-report-mode="full"]');
+  const general = preview.querySelector('[data-report-mode="general"]');
+  if (changed.dataset.reportMode === 'all' && changed.checked) {
+    full.checked = false; general.checked = false;
+  } else {
+    all.checked = false;
+    if (!full.checked && !general.checked) all.checked = true;
+    if (full.checked && general.checked) {
+      all.checked = true; full.checked = false; general.checked = false;
+    }
+  }
+  const mode = selectedPrintReportMode();
+  const label = mode === 'full' ? 'รายงานแบบเต็มรูปแบบ' : mode === 'general' ? 'รายงานแบบนิเทศทั่วไป' : 'รายงานทั้งหมด';
+  const current = preview.querySelector('#printPreviewModeLabel');
+  if (current) current.textContent = label;
+  renderPrintPreviewSections(mode);
+}
+
 function printReport() {
   if (!SELECTED) {
     toast('กรุณาเลือกสถานศึกษาก่อนพิมพ์รายงาน', false);
     return;
   }
   closePrintPreview();
-  const sections = ['tab-1','tab-2','tab-3','tab-4','tab-5','tab-6','tab-7','tab-area']
-    .map(id => document.getElementById(id))
-    .filter(panel => panel && panel.textContent.trim() && !panel.querySelector('.empty'))
-    .map(panel => cloneReportPanel(panel).outerHTML)
-    .join('');
-  const score = document.getElementById('scoreBar');
-  const scoreHtml = score && score.textContent.trim() ? cloneReportPanel(score).outerHTML : '';
   document.body.insertAdjacentHTML('beforeend', `<div id="printPreview" class="print-preview" role="dialog" aria-modal="true" aria-label="ตัวอย่างรายงานก่อนพิมพ์">
     <div class="print-preview-card">
       <div class="print-preview-toolbar preview-actions"><b>ตัวอย่างรายงานก่อนพิมพ์</b><div><button type="button" class="btn btn-primary" onclick="printPreviewNow()">🖨️ พิมพ์/บันทึก PDF</button><button type="button" class="btn" onclick="closePrintPreview()">ปิด</button></div></div>
       <article class="print-preview-page">
         <header class="print-preview-header"><h1>${esc(APP_NAME)}</h1><h2>รายงานผลการนิเทศ</h2><div class="preview-school">สถานศึกษา: <b>${esc(SELECTED.name || '')}</b> &nbsp; รหัส: <b>${esc(SELECTED.id || '')}</b></div><div class="preview-date">จัดทำเมื่อ ${new Date().toLocaleDateString('th-TH')}</div></header>
-        ${scoreHtml}<div class="print-preview-sections">${sections}</div>
+        <fieldset class="print-report-options"><legend>เลือกประเภทรายงาน</legend><label><input type="checkbox" id="reportModeFull" data-report-mode="full" onchange="changePrintReportMode(this)"> รายงานแบบเต็มรูปแบบ</label><label><input type="checkbox" id="reportModeGeneral" data-report-mode="general" onchange="changePrintReportMode(this)"> รายงานแบบนิเทศทั่วไป</label><label><input type="checkbox" id="reportModeAll" data-report-mode="all" checked onchange="changePrintReportMode(this)"> ทั้งหมด</label><span id="printPreviewModeLabel">รายงานทั้งหมด</span></fieldset>
+        <div id="printPreviewScore"></div><div id="printPreviewSections" class="print-preview-sections"></div>
       </article>
     </div>
   </div>`);
   document.body.classList.add('print-preview-open');
+  renderPrintPreviewSections('all');
   window.onafterprint = closePrintPreview;
 }
