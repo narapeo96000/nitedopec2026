@@ -11,6 +11,7 @@ assert(source.includes("ด้านที่ 6 การบริหารห�
 assert(source.includes("ด้านที่ 7 การเชื่อมโยงการเรียนรู้สามัญกับศาสนาอิสลาม"), 'แบบนิเทศทั่วไปต้องมีด้านที่ 7');
 assert(source.includes("ข้อ 15-22"), 'ต้องระบุข้อ 15-22');
 assert(source.includes("ข้อ 23-30"), 'ต้องระบุข้อ 23-30');
-assert(source.includes('const areaGroups = isReligiousArea'), 'ต้องแยกส่วนที่ 2 ตามรูปแบบการจัดการศึกษา');
+assert(source.includes('const areaGroups = AREA_ITEMS'), 'ด้านที่ 6-7 ต้องแสดงทุกโรงเรียน');
+assert(source.includes('ไม่บังคับตอบ'), 'ด้านที่ 6-7 ต้องระบุว่าไม่บังคับตอบ');
 
 console.log('area sections contract passed');
