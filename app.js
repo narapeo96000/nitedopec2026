@@ -1369,6 +1369,11 @@ function toggleSidebar() {
 // --- Print / PDF export ---
 function cloneReportPanel(panel) {
   const clone = panel.cloneNode(true);
+  const originalAreaScores = panel.querySelectorAll('.area-score');
+  clone.querySelectorAll('.area-score').forEach((score, i) => {
+    const checked = originalAreaScores[i]?.querySelector('input:checked');
+    score.innerHTML = `<span class="preview-score ${checked ? 'selected' : ''}">${checked ? esc(checked.value) : 'ยังไม่ได้ประเมิน'}</span>`;
+  });
   const originalTextareas = panel.querySelectorAll('textarea');
   clone.querySelectorAll('textarea').forEach((field, i) => {
     field.textContent = originalTextareas[i] ? originalTextareas[i].value : '';
@@ -1410,7 +1415,7 @@ function cloneReportPanel(panel) {
       ? `<span class="preview-score selected">${esc(selected.dataset.sc || selected.textContent.trim())}</span>`
       : '<span class="preview-score">ยังไม่ได้ประเมิน</span>';
   });
-  clone.querySelectorAll('.btn,.toolbar,.panel-actions').forEach(node => node.remove());
+  clone.querySelectorAll('.btn,.toolbar,.panel-actions,#areaHistory,.area-actions,.leaflet-container').forEach(node => node.remove());
   return clone;
 }
 
