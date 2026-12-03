@@ -218,7 +218,7 @@ function compressImage(file, maxW = 1600, quality = 0.7) {
 let CURRENT_USER = null;
 let SCHOOLS = [];
 let SELECTED = null;        // ข้อมูลโรงเรียนที่เลือก (จาก getSchoolData)
-let INSPECTION_MODE = '';
+let INSPECTION_MODE = 'general';
 let INSPECTION_SCHOOL_PENDING = '';
 let SELECTED_COORDS = '';
 const PIN_MAPS = new Map();
@@ -292,7 +292,7 @@ const REMEMBER_KEY = "opec_login";
 
 let CAPTCHA_A = 0, CAPTCHA_B = 0, CAPTCHA_OP = '+';
 let LOGIN_SCHOOL_ID = '';
-let LOGIN_INSPECTION_MODE = '';
+let LOGIN_INSPECTION_MODE = 'general';
 let LOGIN_BUSY = false;
 
 function genCaptcha() {
@@ -310,7 +310,7 @@ function checkCaptcha() {
 function showLogin() {
   destroyPinMaps();
   LOGIN_SCHOOL_ID = '';
-  LOGIN_INSPECTION_MODE = '';
+  LOGIN_INSPECTION_MODE = 'general';
   LOGIN_BUSY = false;
   const app = $('#app');
   app.innerHTML = `
@@ -337,7 +337,7 @@ function showLogin() {
         <div id="loginMsg" class="auth-msg"></div>
         <div class="sec-h" style="margin-top:8px">เลือกรูปแบบการนิเทศ</div>
         <div class="dash-stats" style="grid-template-columns:1fr 1fr;gap:8px;margin:8px 0">
-          <button type="button" class="dash-stat-card" id="loginModeFull" onclick="loginPickInspectionMode('full')"><div class="dash-stat-icon">📋</div><div class="dash-stat-label">นิเทศเต็มรูปแบบ</div></button>
+          <button type="button" class="dash-stat-card" id="loginModeFull" disabled aria-disabled="true" title="ปิดการใช้งานชั่วคราว"><div class="dash-stat-icon">📋</div><div class="dash-stat-label">นิเทศเต็มรูปแบบ</div><small>ปิดการใช้งานชั่วคราว</small></button>
           <button type="button" class="dash-stat-card" id="loginModeGeneral" onclick="loginPickInspectionMode('general')"><div class="dash-stat-icon">🧭</div><div class="dash-stat-label">นิเทศทั่วไป</div></button>
         </div>
         <div id="loginModeHint" class="hint">กรุณาเลือกรูปแบบการนิเทศ</div>
@@ -422,6 +422,7 @@ function showLogin() {
   restoreSavedLogin();
   loadLoginData();
   initLoginSuggestClose();
+  loginPickInspectionMode('general');
 }
 
 let LOGIN_SCHOOLS = [];
@@ -472,7 +473,7 @@ function loginPickSchool(id) {
   toast(s ? ('เลือก: ' + s.name) : 'เลือก: ' + id, true);
 }
 function loginPickInspectionMode(mode) {
-  LOGIN_INSPECTION_MODE = mode === 'general' ? 'general' : 'full';
+  LOGIN_INSPECTION_MODE = 'general';
   const full = $('#loginModeFull');
   const general = $('#loginModeGeneral');
   if (full) full.classList.toggle('selected', LOGIN_INSPECTION_MODE === 'full');
@@ -483,7 +484,7 @@ function loginPickInspectionMode(mode) {
     : 'เลือกนิเทศเต็มรูปแบบ: บันทึกข้อมูลครบทุกด้าน';
 }
 function inspectionModeText(mode) {
-  return mode === 'general' ? 'นิเทศทั่วไป' : 'นิเทศเต็มรูปแบบ';
+  return 'นิเทศทั่วไป';
 }
 function renderDir() {
   const body = $('#dirBody');
@@ -1088,7 +1089,7 @@ async function showDashboard() {
 // ============================================================
 function startInspection() {
   if (typeof confirmDiscardChanges === 'function' && !confirmDiscardChanges()) return;
-  const preselectedMode = INSPECTION_MODE === 'full' || INSPECTION_MODE === 'general' ? INSPECTION_MODE : '';
+  const preselectedMode = 'general';
   INSPECTION_MODE = preselectedMode;
   // แสดงขั้นตอนเลือกโหมดก่อนเลือกสถานศึกษา
   const root = el('tab-1');
@@ -1102,8 +1103,8 @@ function startInspection() {
     <div class="dash-section inspection-mode-section">
       <h3>เลือกประเภทการนิเทศ</h3>
       <div class="dash-stats">
-        <button class="dash-stat-card inspection-mode-full" type="button" onclick="chooseInspectionMode('full')">
-          <div class="dash-stat-icon">📋</div><div class="dash-stat-label">นิเทศเต็มรูปแบบ</div><small>บันทึกข้อมูลครบทุกด้าน</small>
+        <button class="dash-stat-card inspection-mode-full" type="button" disabled aria-disabled="true" title="ปิดการใช้งานชั่วคราว">
+          <div class="dash-stat-icon">📋</div><div class="dash-stat-label">นิเทศเต็มรูปแบบ</div><small>ปิดการใช้งานชั่วคราว</small>
         </button>
         <button class="dash-stat-card inspection-mode-general" type="button" onclick="chooseInspectionMode('general')">
           <div class="dash-stat-icon">🧭</div><div class="dash-stat-label">นิเทศทั่วไป</div><small>บันทึกเฉพาะแบบนิเทศทั่วไประดับพื้นที่</small>
@@ -1161,7 +1162,7 @@ function backToInspectionMode() {
 }
 
 function startInspectionSchool(id) {
-  if (!INSPECTION_MODE) { startInspection(); toast('กรุณาเลือกประเภทการนิเทศก่อน', false); return; }
+  if (!INSPECTION_MODE) INSPECTION_MODE = 'general';
   selectInspectionSchool(id);
 }
 
@@ -1170,7 +1171,7 @@ function pickSchool(id) {
 }
 
 function chooseInspectionMode(mode) {
-  INSPECTION_MODE = mode === 'general' ? 'general' : 'full';
+  INSPECTION_MODE = 'general';
   INSPECTION_SCHOOL_PENDING = '';
   const fullCard = document.querySelector('.inspection-mode-full');
   const generalCard = document.querySelector('.inspection-mode-general');
@@ -1184,7 +1185,7 @@ function chooseInspectionMode(mode) {
 }
 
 function applyInspectionModeUI() {
-  const generalOnly = INSPECTION_MODE === 'general';
+  const generalOnly = true;
   const fullTabs = ['tab-1','tab-2','tab-3','tab-4','tab-5','tab-6','tab-7','tab-files','tab-hist','tab-stats','tab-users'];
   document.querySelectorAll('.tab-btn').forEach(btn => {
     if (fullTabs.includes(btn.dataset.target)) btn.style.display = generalOnly ? 'none' : '';
