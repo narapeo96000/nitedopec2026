@@ -337,7 +337,7 @@ function showLogin() {
         <div id="loginMsg" class="auth-msg"></div>
         <div class="sec-h" style="margin-top:8px">เลือกรูปแบบการนิเทศ</div>
         <div class="dash-stats" style="grid-template-columns:1fr 1fr;gap:8px;margin:8px 0">
-          <button type="button" class="dash-stat-card" id="loginModeFull" disabled aria-disabled="true" title="ปิดการใช้งานชั่วคราว"><div class="dash-stat-icon">📋</div><div class="dash-stat-label">นิเทศเต็มรูปแบบ</div><small>ปิดการใช้งานชั่วคราว</small></button>
+          <button type="button" class="dash-stat-card mode-disabled" id="loginModeFull" disabled aria-disabled="true" title="ปิดการใช้งานชั่วคราว"><div class="dash-stat-icon">📋</div><div class="dash-stat-label">นิเทศเต็มรูปแบบ</div><small>🔒 ปิดการใช้งานชั่วคราว</small></button>
           <button type="button" class="dash-stat-card" id="loginModeGeneral" onclick="loginPickInspectionMode('general')"><div class="dash-stat-icon">🧭</div><div class="dash-stat-label">นิเทศทั่วไป</div></button>
         </div>
         <div id="loginModeHint" class="hint">กรุณาเลือกรูปแบบการนิเทศ</div>
@@ -1101,8 +1101,8 @@ function startInspection() {
     <div class="dash-section inspection-mode-section">
       <h3>เลือกประเภทการนิเทศ</h3>
       <div class="dash-stats">
-        <button class="dash-stat-card inspection-mode-full" type="button" disabled aria-disabled="true" title="ปิดการใช้งานชั่วคราว">
-          <div class="dash-stat-icon">📋</div><div class="dash-stat-label">นิเทศเต็มรูปแบบ</div><small>ปิดการใช้งานชั่วคราว</small>
+        <button class="dash-stat-card inspection-mode-full mode-disabled" type="button" disabled aria-disabled="true" title="ปิดการใช้งานชั่วคราว">
+          <div class="dash-stat-icon">📋</div><div class="dash-stat-label">นิเทศเต็มรูปแบบ</div><small>🔒 ปิดการใช้งานชั่วคราว</small>
         </button>
         <button class="dash-stat-card inspection-mode-general" type="button" onclick="chooseInspectionMode('general')">
           <div class="dash-stat-icon">🧭</div><div class="dash-stat-label">นิเทศทั่วไป</div><small>บันทึกเฉพาะแบบนิเทศทั่วไประดับพื้นที่</small>
