@@ -479,9 +479,7 @@ function loginPickInspectionMode(mode) {
   if (full) full.classList.toggle('selected', LOGIN_INSPECTION_MODE === 'full');
   if (general) general.classList.toggle('selected', LOGIN_INSPECTION_MODE === 'general');
   const hint = $('#loginModeHint');
-  if (hint) hint.textContent = LOGIN_INSPECTION_MODE === 'general'
-    ? 'เลือกนิเทศทั่วไป: บันทึกเฉพาะแบบนิเทศทั่วไประดับพื้นที่'
-    : 'เลือกนิเทศเต็มรูปแบบ: บันทึกข้อมูลครบทุกด้าน';
+  if (hint) hint.textContent = 'เลือกนิเทศทั่วไป: บันทึกเฉพาะแบบนิเทศทั่วไประดับพื้นที่';
 }
 function inspectionModeText(mode) {
   return 'นิเทศทั่วไป';
@@ -1178,9 +1176,7 @@ function chooseInspectionMode(mode) {
   if (fullCard) fullCard.classList.toggle('selected', INSPECTION_MODE === 'full');
   if (generalCard) generalCard.classList.toggle('selected', INSPECTION_MODE === 'general');
   const hint = $('#inspectionModeHint');
-  if (hint) hint.textContent = INSPECTION_MODE === 'general'
-    ? 'เลือกสถานศึกษาเพื่อเปิดแบบนิเทศทั่วไปเท่านั้น'
-    : 'เลือกสถานศึกษาเพื่อเปิดแบบนิเทศเต็มรูปแบบทุกด้าน';
+  if (hint) hint.textContent = 'เลือกสถานศึกษาเพื่อเปิดแบบนิเทศทั่วไปเท่านั้น';
   renderInspectionSchoolStep();
 }
 
