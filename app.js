@@ -1367,6 +1367,85 @@ function toggleSidebar() {
 }
 
 // --- Print / PDF export ---
-function printReport() {
+function cloneReportPanel(panel) {
+  const clone = panel.cloneNode(true);
+  const originalTextareas = panel.querySelectorAll('textarea');
+  clone.querySelectorAll('textarea').forEach((field, i) => {
+    field.textContent = originalTextareas[i] ? originalTextareas[i].value : '';
+    const value = document.createElement('div');
+    value.className = 'preview-value';
+    value.textContent = field.textContent || '—';
+    field.replaceWith(value);
+  });
+  const originalInputs = panel.querySelectorAll('input');
+  clone.querySelectorAll('input').forEach((field, i) => {
+    const original = originalInputs[i];
+    const type = (field.type || '').toLowerCase();
+    const label = field.closest('label');
+    if ((type === 'radio' || type === 'checkbox') && !original?.checked) {
+      if (label) label.remove(); else field.remove();
+      return;
+    }
+    const value = document.createElement('span');
+    value.className = 'preview-value';
+    const labelText = label ? label.textContent.trim() : '';
+    value.textContent = type === 'file' ? (original?.files?.[0]?.name || '—')
+      : ((type === 'radio' || type === 'checkbox') ? (labelText || original?.value || '—') : (original?.value || '—'));
+    if (label) {
+      label.replaceChildren(value);
+    } else {
+      field.replaceWith(value);
+    }
+  });
+  clone.querySelectorAll('select').forEach((field, i) => {
+    const original = panel.querySelectorAll('select')[i];
+    const value = document.createElement('span');
+    value.className = 'preview-value';
+    value.textContent = original?.selectedOptions?.[0]?.textContent || '—';
+    field.replaceWith(value);
+  });
+  clone.querySelectorAll('.sc-row').forEach(row => {
+    const selected = row.querySelector('.scsel');
+    row.innerHTML = selected
+      ? `<span class="preview-score selected">${esc(selected.dataset.sc || selected.textContent.trim())}</span>`
+      : '<span class="preview-score">ยังไม่ได้ประเมิน</span>';
+  });
+  clone.querySelectorAll('.btn,.toolbar,.panel-actions').forEach(node => node.remove());
+  return clone;
+}
+
+function closePrintPreview() {
+  document.body.classList.remove('print-preview-open');
+  const preview = document.getElementById('printPreview');
+  if (preview) preview.remove();
+}
+
+function printPreviewNow() {
   window.print();
+}
+
+function printReport() {
+  if (!SELECTED) {
+    toast('กรุณาเลือกสถานศึกษาก่อนพิมพ์รายงาน', false);
+    return;
+  }
+  closePrintPreview();
+  const sections = ['tab-1','tab-2','tab-3','tab-4','tab-5','tab-6','tab-7','tab-area']
+    .map(id => document.getElementById(id))
+    .filter(panel => panel && panel.textContent.trim() && !panel.querySelector('.empty'))
+    .map(panel => cloneReportPanel(panel).outerHTML)
+    .join('');
+  const score = document.getElementById('scoreBar');
+  const scoreHtml = score && score.textContent.trim() ? cloneReportPanel(score).outerHTML : '';
+  document.body.insertAdjacentHTML('beforeend', `<div id="printPreview" class="print-preview" role="dialog" aria-modal="true" aria-label="ตัวอย่างรายงานก่อนพิมพ์">
+    <div class="print-preview-card">
+      <div class="print-preview-toolbar preview-actions"><b>ตัวอย่างรายงานก่อนพิมพ์</b><div><button type="button" class="btn btn-primary" onclick="printPreviewNow()">🖨️ พิมพ์/บันทึก PDF</button><button type="button" class="btn" onclick="closePrintPreview()">ปิด</button></div></div>
+      <article class="print-preview-page">
+        <header class="print-preview-header"><h1>${esc(APP_NAME)}</h1><h2>รายงานผลการนิเทศ</h2><div class="preview-school">สถานศึกษา: <b>${esc(SELECTED.name || '')}</b> &nbsp; รหัส: <b>${esc(SELECTED.id || '')}</b></div><div class="preview-date">จัดทำเมื่อ ${new Date().toLocaleDateString('th-TH')}</div></header>
+        ${scoreHtml}<div class="print-preview-sections">${sections}</div>
+      </article>
+    </div>
+  </div>`);
+  document.body.classList.add('print-preview-open');
+  window.onafterprint = closePrintPreview;
 }
