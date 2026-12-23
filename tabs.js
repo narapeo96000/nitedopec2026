@@ -858,7 +858,7 @@ async function showEvalHistory() {
 
 async function deleteEvalRow(row) {
   if (!confirm("ยืนยันลบผลการนิเทศแถวนี้? (ทำแล้วไม่สามารถกู้คืน)")) return;
-  const r = await post('deleteSchoolEvaluation', { row, admin: CURRENT_USER ? CURRENT_USER.username : '' });
+  const r = await post('deleteSchoolEvaluation', { row, id: SELECTED ? SELECTED.id : '', admin: CURRENT_USER ? CURRENT_USER.username : '' });
   if (r && r.success) { toast("ลบเรียบร้อย", true); showEvalHistory(); }
   else toast((r && r.message) || "ลบไม่สำเร็จ", false);
 }

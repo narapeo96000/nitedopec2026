@@ -166,15 +166,49 @@ function openApiStatus(action) {
   return true;
 }
 
+// --- ยืนยันรหัสผ่านซ้ำเมื่อ session หมดอายุ (ไม่ล้างข้อมูลในแบบฟอร์ม) ---
+let REAUTH_PROMISE = null;
+function reauthenticate() {
+  if (!REAUTH_PROMISE) REAUTH_PROMISE = askPasswordAgain().finally(() => { REAUTH_PROMISE = null; });
+  return REAUTH_PROMISE;
+}
+async function askPasswordAgain() {
+  if (!CURRENT_USER || !window.Swal) return false;
+  const username = CURRENT_USER.username;
+  const result = await Swal.fire({
+    title: 'ยืนยันตัวตนอีกครั้ง',
+    text: 'หมดเวลาเข้าสู่ระบบ ข้อมูลที่กรอกยังอยู่ครบ',
+    input: 'password', inputLabel: 'รหัสผ่านของ ' + username, inputAttributes: { autocomplete: 'current-password' },
+    showCancelButton: true, confirmButtonText: 'ยืนยัน', cancelButtonText: 'ยกเลิก',
+    allowOutsideClick: false, showLoaderOnConfirm: true,
+    preConfirm: async password => {
+      const r = password ? await post('login', { username, password }) : null;
+      if (r && r.success) return r.userData;
+      Swal.showValidationMessage(esc((r && r.message) || 'กรุณากรอกรหัสผ่าน'));
+      return false;
+    }
+  });
+  if (!result.isConfirmed || !result.value || !CURRENT_USER || CURRENT_USER.username !== username) return false;
+  CURRENT_USER = result.value;
+  return true;
+}
+
 // --- Network retry (3 ครั้ง + exponential backoff) ---
 async function post(action, payload, retries = 3) {
+  const res = await sendRequest(action, payload, retries);
+  const canRetry = res && res.code === 'AUTH_REQUIRED' && CURRENT_USER && action !== 'login' && action !== 'logout';
+  if (canRetry && await reauthenticate()) return sendRequest(action, payload, retries);
+  return res;
+}
+async function sendRequest(action, payload, retries) {
+  const token = CURRENT_USER ? CURRENT_USER.sessionToken : undefined;
   const statusOpened = openApiStatus(action);
   for (let i = 0; i < retries; i++) {
     try {
       const r = await fetch(API_URL, {
         method: "POST",
         headers: { "Content-Type": "text/plain;charset=utf-8" },
-        body: JSON.stringify({ action, payload })
+        body: JSON.stringify({ action, payload, token })
       });
       const result = await r.json();
       if (statusOpened && window.Swal) Swal.close();
@@ -676,6 +710,7 @@ async function doRegister(e) {
 
 function logout() {
   if (typeof confirmDiscardChanges === 'function' && !confirmDiscardChanges()) return;
+  if (CURRENT_USER && CURRENT_USER.sessionToken) post('logout', {}, 1);
   CURRENT_USER = null;
   INSPECTION_MODE = '';
   INSPECTION_SCHOOL_PENDING = '';

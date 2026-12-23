@@ -16,6 +16,8 @@ $WebAppURL = 'https://script.google.com/macros/s/' + $DeploymentId + '/exec'
 $CommitMsg = "อัปเดตนิเทศโรงเรียนเอกชน " + (Get-Date -Format 'yyyy-MM-dd HH:mm')
 
 Write-Host "`n=== 1/3 ตรวจสอบ syntax ===" -ForegroundColor Cyan
+node --check "$Root\apps-script\auth.js"; if ($LASTEXITCODE -ne 0) { throw "auth.js syntax ผิด!" }
+node "$Root\tests\auth_api_test.cjs"; if ($LASTEXITCODE -ne 0) { throw "ทดสอบสิทธิ์ API ไม่ผ่าน!" }
 node --check "$Root\apps-script\รหัส.js"; if ($LASTEXITCODE -ne 0) { throw "รหัส.js syntax ผิด!" }
 node --check "$Root\app.js"; if ($LASTEXITCODE -ne 0) { throw "app.js syntax ผิด!" }
 node --check "$Root\render.js"; if ($LASTEXITCODE -ne 0) { throw "render.js syntax ผิด!" }
