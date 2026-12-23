@@ -475,6 +475,35 @@ function authorizeDriveAccess() {
   console.log(JSON.stringify(result));
   return result;
 }
+// เรียกจาก Editor เท่านั้น: ปิดการแชร์แบบ "ทุกคนที่มีลิงก์" ของที่เก็บข้อมูลนิเทศ (ไม่ลบไฟล์ ไม่ถอดสิทธิ์รายบัญชี)
+// รันซ้ำได้ โฟลเดอร์แม่ต้องปิดก่อนเพราะไฟล์ข้างในรับสิทธิ์สืบทอด
+function closePublicSharing() {
+  const folder = id => DriveApp.getFolderById(id), file = id => DriveApp.getFileById(id);
+  const PRIVATE = DriveApp.Access.PRIVATE, LINK = DriveApp.Access.ANYONE_WITH_LINK;
+  const lines = [
+    ['โฟลเดอร์แม่', folder, '1wn8-ezsaGWznPEmW-HzIOSj7TgdRYKdN', PRIVATE],
+    ['โฟลเดอร์หลักฐานเอกชน', folder, DRIVE_FOLDER_ID, PRIVATE],
+    ['โฟลเดอร์อัปโหลดตาดีกา', folder, '1VtD4QR04CNQ8haJTPsu-k7uqWwIPvc17', PRIVATE],
+    ['โฟลเดอร์อัปโหลดปอเนาะ', folder, '1dOhXS2i6iKO4_sT97ilspJhNLHYk1r15', PRIVATE],
+    ['ชีตกลาง', file, SHEET_ID, PRIVATE],
+    ['ชีตมัธยมศึกษา', file, '1ojkushQJ6-ueIvmTwhxqOQbsYAXMzVNMKS-UcyKfAQ0', PRIVATE],
+    // เอกสารที่หน้าเว็บทั้งสามระบบมีปุ่มดาวน์โหลดสาธารณะ
+    ['แผนนิเทศเอกชน (PDF)', file, '1gVkRj1wq8TjmxEZfq7cLJ035yUggpMaQ', LINK],
+    ['แผนนิเทศปอเนาะ (PDF)', file, '1nuGVzZshKssSgGjSSEkkWkDU8FVSkwTP', LINK],
+    ['แผนนิเทศตาดีกา (PDF)', file, '1qm2s3AO5r7A2h7HKuUnB_QmI5tKuTJVC', LINK]
+  ].map(([label, open, id, access]) => {
+    try {
+      open(id).setSharing(access, DriveApp.Permission.VIEW);
+      const ok = open(id).getSharingAccess() === access;
+      return (ok ? 'สำเร็จ' : 'ไม่สำเร็จ') + ': ' + label + (access === LINK ? ' เปิดให้ดาวน์โหลด' : ' ปิดแชร์');
+    } catch (e) {
+      return 'ไม่สำเร็จ: ' + label + ' - ' + e.message;
+    }
+  });
+  const summary = lines.join('\n');
+  console.log(summary);
+  return summary;
+}
 // เรียกจาก Editor เท่านั้น: ตรวจการสร้างโฟลเดอร์/ไฟล์ด้วยข้อมูลทดสอบ แล้วนำไปไว้ในถังขยะ
 function verifyUploadAccess() {
   authorizeDriveAccess();
