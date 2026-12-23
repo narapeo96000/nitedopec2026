@@ -7,16 +7,24 @@ $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
 $API = 'https://script.google.com/macros/s/AKfycbzOIsAXOkPAL44dOA8KFxZE7WI3TCtS0ceyswLovl3xpzIfZn6O3wr8lou7FLeHw4Ym3Q/exec'
-$ADMIN_USER = 'admin'
-$ADMIN_PASS = 'admin123'
+# ตั้งรหัสผ่านก่อนรัน: $env:NITED_ADMIN_PASS = '...'  (ห้ามเขียนรหัสผ่านลงไฟล์นี้ เพราะ repo เป็นสาธารณะ)
+$ADMIN_USER = if ($env:NITED_ADMIN_USER) { $env:NITED_ADMIN_USER } else { 'admin' }
+$ADMIN_PASS = $env:NITED_ADMIN_PASS
+if (-not $ADMIN_PASS) { throw 'กรุณาตั้งค่า $env:NITED_ADMIN_PASS ก่อนรัน' }
+$script:TOKEN = ''
 
 function Post($o) {
+  if ($script:TOKEN -and -not $o.ContainsKey('token')) { $o.token = $script:TOKEN }
   $json = $o | ConvertTo-Json -Depth 8
   Invoke-RestMethod -Uri $API -Method Post `
     -Body ([System.Text.Encoding]::UTF8.GetBytes($json)) `
     -ContentType 'text/plain;charset=utf-8' -TimeoutSec 120
 }
 function Log($m) { Write-Host ("  " + $m) }
+
+$lg = Post @{ action = 'login'; payload = @{ username = $ADMIN_USER; password = $ADMIN_PASS } }
+if (-not $lg.success) { throw "login ไม่สำเร็จ: $($lg.message)" }
+$script:TOKEN = $lg.userData.sessionToken
 
 Write-Host "=== [0] BASELINE ===" -ForegroundColor Cyan
 $stats = Post @{ action = 'getStatsSchool' }
@@ -39,22 +47,6 @@ else {
     address  = [string]$t.address; dist = [string]$t.dist; subdist = [string]$t.subdist
     phone    = [string]$t.phone; form = [string]$t.form; admin = [string]$t.admin
     staff    = [string]$t.staff; students = [string]$t.students
-  }
-
-  # เคลียร์ขยะจากรอบทดสอบก่อนหน้า (ถ้ามี)
-  Write-Host "=== [2] CLEANUP stray rows (จากรอบก่อน) ===" -ForegroundColor Cyan
-  $h0 = Post @{ action = 'getSchoolEvaluations'; payload = [string]$c.id }
-  $stray = @($h0.data)
-  if ($stray.Count -gt 0) {
-    $lg = Post @{ action = 'login'; payload = @{ username = $ADMIN_USER; password = $ADMIN_PASS } }
-    if ($lg.success -and $lg.userData.role -eq 'ผู้ดูแลระบบ') {
-      foreach ($r in ($stray | Sort-Object { [int]$_.row } -Descending)) {
-        $del = Post @{ action = 'deleteSchoolEvaluation'; payload = @{ admin = $ADMIN_USER; row = [int]$r.row } }
-        Log "deleted row $($r.row): $($del.success)"
-      }
-    } else {
-      Write-Host "  !! login admin ไม่สำเร็จ - ลบขยะเองไม่ได้" -ForegroundColor Yellow
-    }
   }
 
   Write-Host "=== [3] CREATE (ส่วนที่1=30/44=68% = ดี) ===" -ForegroundColor Cyan
@@ -89,17 +81,17 @@ else {
   $s2 = Post @{ action = 'getStatsSchool' }
   Log "totalEval=$($s2.data.totalEval) (expect $($baseline + 1) - ไม่เพิ่มแถว)"
 
-  Write-Host "=== [5] SECURITY: non-admin delete ต้องถูกปฏิเสธ ===" -ForegroundColor Cyan
-  $sec = Post @{ action = 'deleteSchoolEvaluation'; payload = @{ admin = '__not_admin__'; row = $rowNo } }
+  Write-Host "=== [5] SECURITY: ลบโดยไม่มี session ต้องถูกปฏิเสธ ===" -ForegroundColor Cyan
+  $sec = Post @{ action = 'deleteSchoolEvaluation'; token = 'invalid'; payload = @{ id = [string]$c.id; row = $rowNo } }
   Log "success=$($sec.success) (expect False) | $($sec.message)"
 
   Write-Host "=== [6] DELETE by admin ===" -ForegroundColor Cyan
   $lg = Post @{ action = 'login'; payload = @{ username = $ADMIN_USER; password = $ADMIN_PASS } }
   Log "login admin success=$($lg.success) role=$($lg.userData.role)"
   if ($lg.success -and $lg.userData.role -eq 'ผู้ดูแลระบบ') {
-    $bad = Post @{ action = 'deleteSchoolEvaluation'; payload = @{ admin = $ADMIN_USER; row = 999999 } }
+    $bad = Post @{ action = 'deleteSchoolEvaluation'; payload = @{ id = [string]$c.id; row = 999999 } }
     Log "delete wrong-row success=$($bad.success) (expect False) | $($bad.message)"
-    $del = Post @{ action = 'deleteSchoolEvaluation'; payload = @{ admin = $ADMIN_USER; row = $rowNo } }
+    $del = Post @{ action = 'deleteSchoolEvaluation'; payload = @{ id = [string]$c.id; row = $rowNo } }
     Log "delete row ${rowNo}: success=$($del.success) | $($del.message)"
   } else {
     Write-Host "  !! ไม่มีสิทธิ์ admin - ข้าม (ข้อมูลทดสอบยังอยู่ใน DATA_SCHOOL!)" -ForegroundColor Yellow

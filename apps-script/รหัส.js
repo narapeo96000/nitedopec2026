@@ -53,75 +53,58 @@ function backupSheetRow(sheet, row, action, actor, recordId) {
   row = Number(row);
   if (!row || row < 2 || row > sheet.getLastRow()) throw new Error('ไม่พบแถวข้อมูลที่ต้องการสำรอง');
   const values = sheet.getRange(row, 1, 1, Math.max(sheet.getLastColumn(), 1)).getValues()[0];
+  if (sheet.getName() === SHEET_USERS) values[1] = '[REDACTED]'; // ห้ามคัดลอกรหัสผ่านลง log
   ensureLogfileSheet().appendRow([new Date(), String(action || ''), sheet.getName(), row, String(recordId || values[1] || ''), String(actor || ''), JSON.stringify(values)]);
 }
 
 function getPing() { return 'pong ' + new Date().toISOString(); }
 
+// ตอบเป็นข้อความเท่านั้น ห้ามกลับไปใช้ HtmlService: หน้า HTML ของ Apps Script เปิดให้ผู้เข้าชม
+// เรียกฟังก์ชันใดก็ได้ในโปรเจกต์ผ่าน google.script.run โดยไม่ผ่านการตรวจสิทธิ์ใน doPost
 function doGet() {
-  return HtmlService.createHtmlOutput(
-    '<!DOCTYPE html><html lang="th"><head><meta charset="UTF-8">' +
-    '<meta name="viewport" content="width=device-width, initial-scale=1">' +
-    '<title>ระบบนิเทศออนไลน์ สถานศึกษาเอกชนในระบบ จังหวัดนราธิวาส</title>' +
-    '<style>body{font-family:"Sarabun",sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;background:#ecfdf5;color:#065f46}.box{text-align:center;background:#fff;padding:48px;border-radius:16px;box-shadow:0 10px 30px rgba(0,0,0,.08)}a{display:inline-block;margin-top:16px;padding:12px 24px;background:#065f46;color:#fff;text-decoration:none;border-radius:10px}</style>' +
-    '</head><body><div class="box">' +
-    '<h1>🏫 ระบบนิเทศออนไลน์ สถานศึกษาเอกชนในระบบ จ.นราธิวาส</h1>' +
-    '<p>บริการนี้เป็น API ของระบบนิเทศออนไลน์โรงเรียนเอกชนในระบบ</p>' +
-    '<p style="color:#64748b;font-size:14px">หน้าเว็บหลักถูกเปิดใช้งานผ่านหน้าจอระบบแยกต่างหาก</p>' +
-    '</div></body></html>'
-  );
+  return ContentService.createTextOutput('API ระบบนิเทศออนไลน์ สถานศึกษาเอกชนในระบบ จ.นราธิวาส')
+    .setMimeType(ContentService.MimeType.TEXT);
+}
+
+// สิทธิ์ของแต่ละ action (ตรวจใน auth.js) — เพิ่ม action ใหม่ต้องระบุ access เสมอ
+function apiRoutes_() {
+  return {
+    login: { access: 'public', run: p => loginUser(p) },
+    register: { access: 'public', run: p => registerUser(p) },
+    getPing: { access: 'public', run: () => ({ success: true, message: getPing() }) },
+    getSchoolListPublic: { access: 'public', run: () => getSchoolList() },
+    getStatsPublic: { access: 'public', run: () => getStatsSchool() },
+
+    getSchoolList: { access: 'user', run: () => getSchoolList() },
+    getStatsSchool: { access: 'user', run: () => getStatsSchool() },
+    getSchoolData: { access: 'user', run: p => getSchoolData(p) },
+    getSchoolEvaluations: { access: 'user', run: p => getSchoolEvaluations(p) },
+    saveSchoolEvaluation: { access: 'user', run: (p, user) => saveSchoolEvaluation(p, user) },
+    getAreaEvaluations: { access: 'user', run: p => getAreaEvaluations(p) },
+    saveAreaEvaluation: { access: 'user', run: (p, user) => saveAreaEvaluation(p, user) },
+    updateAreaEvaluation: { access: 'user', run: (p, user) => updateAreaEvaluation(p, user) },
+    saveSchoolPin: { access: 'user', run: (p, user) => saveSchoolPin(p, user) },
+    getUploads: { access: 'user', run: p => getUploads(p) },
+    uploadFile: { access: 'user', run: (p, user) => uploadFile(p, user) },
+    deleteUpload: { access: 'user', run: (p, user) => deleteUpload(p, user) },
+    chat: { access: 'user', run: p => processChatbot(p) },
+
+    getUsers: { access: 'admin', run: () => listUsers_() },
+    setUserStatus: {
+      access: 'admin',
+      run: (p, user) => changeUserStatus_(p, (sheet, row, target) => backupSheetRow(sheet, row, 'USER_STATUS_EDIT_BEFORE', user.username, target))
+    },
+    deleteSchoolEvaluation: { access: 'admin', run: (p, user) => deleteSchoolEvaluation(p, user) },
+    debugSchools: { access: 'admin', run: () => debugSchools() }
+  };
 }
 
 function doPost(e) {
   try {
     const req = JSON.parse(e.postData.contents);
-    const action = req.action;
-    const payload = req.payload;
-    let res = {};
-
-    if (action === 'login') {
-      res = loginUser(payload);
-    } else if (action === 'register') {
-      res = registerUser(payload);
-    } else if (action === 'getUsers') {
-      res = getUsers(payload);
-    } else if (action === 'setUserStatus') {
-      res = setUserStatus(payload);
-    } else if (action === 'getSchoolList') {
-      res = getSchoolList();
-    } else if (action === 'getSchoolListPublic') {
-      res = getSchoolList();
-    } else if (action === 'getStatsPublic') {
-      res = getStatsSchool();
-    } else if (action === 'debugSchools') {
-      res = debugSchools();
-    } else if (action === 'getStatsSchool') {
-      res = getStatsSchool();
-    } else if (action === 'getSchoolData') {
-      res = getSchoolData(payload);
-    } else if (action === 'getSchoolEvaluations') {
-      res = getSchoolEvaluations(payload);
-    } else if (action === 'saveSchoolEvaluation') {
-      res = saveSchoolEvaluation(payload);
-    } else if (action === 'getAreaEvaluations') {
-      res = getAreaEvaluations(payload);
-    } else if (action === 'saveAreaEvaluation') {
-      res = saveAreaEvaluation(payload);
-    } else if (action === 'updateAreaEvaluation') {
-      res = updateAreaEvaluation(payload);
-    } else if (action === 'saveSchoolPin') {
-      res = saveSchoolPin(payload);
-    } else if (action === 'deleteSchoolEvaluation') {
-      res = deleteSchoolEvaluation(payload);
-    } else if (action === 'chat') {
-      res = processChatbot(payload);
-    } else if (action === 'getUploads') {
-      res = getUploads(payload);
-    } else if (action === 'uploadFile') {
-      res = uploadFile(payload);
-    } else if (action === 'deleteUpload') {
-      res = deleteUpload(payload);
-    }
+    const res = req.action === 'logout'
+      ? logoutUser_(req.token)
+      : dispatchSecure_(apiRoutes_(), req.action, req.payload, req.token);
 
     return ContentService.createTextOutput(JSON.stringify(res))
       .setMimeType(ContentService.MimeType.JSON);
@@ -131,137 +114,6 @@ function doPost(e) {
   }
 }
 
-const USERS_HEADERS = ['Username','Password','ชื่อ-นามสกุล','เบอร์โทร','สถานะ','บทบาท'];
-
-function ensureUsersSheet() {
-  const ss = SpreadsheetApp.openById(SHEET_ID);
-  let sheet = ss.getSheetByName(SHEET_USERS);
-  if(!sheet) {
-    sheet = ss.insertSheet(SHEET_USERS);
-    sheet.getRange(1, 1, 1, USERS_HEADERS.length).setValues([USERS_HEADERS]);
-    sheet.appendRow(['admin','admin123','ผู้ดูแลระบบ','-','ใช้งาน','ผู้ดูแลระบบ']);
-    return sheet;
-  }
-  const head = sheet.getRange(1, 1, 1, sheet.getLastColumn() || 1).getValues()[0];
-  if(String(head[0]).trim() !== 'Username' || String(head[4] || '').trim() !== 'สถานะ') {
-    sheet.getRange(1, 1, 1, USERS_HEADERS.length).setValues([USERS_HEADERS]);
-  }
-  const lastRow = sheet.getLastRow();
-  let hasAdmin = false;
-  if(lastRow >= 1) {
-    const rows = sheet.getRange(1, 1, lastRow, 6).getValues();
-    for(let i = 1; i < rows.length; i++) {
-      const u = String(rows[i][0]).trim();
-      if(u === '') continue;
-      if(u.toLowerCase() === 'admin') hasAdmin = true;
-      if(String(rows[i][4] || '').trim() === '') sheet.getRange(i + 1, 5).setValue('ใช้งาน');
-      if(String(rows[i][5] || '').trim() === '') {
-        sheet.getRange(i + 1, 6).setValue(u.toLowerCase() === 'admin' ? 'ผู้ดูแลระบบ' : 'ผู้ใช้');
-      }
-    }
-  }
-  if(!hasAdmin) sheet.appendRow(['admin','admin123','ผู้ดูแลระบบ','-','ใช้งาน','ผู้ดูแลระบบ']);
-  return sheet;
-}
-
-function loginUser(data) {
-  const sheet = ensureUsersSheet();
-  const rows = sheet.getDataRange().getValues();
-  const inputUser = String(data.username).trim();
-  const inputPass = String(data.password).trim();
-
-  for(let i = 1; i < rows.length; i++) {
-    let sheetUser = String(rows[i][0]).trim();
-    let sheetPass = String(rows[i][1]).trim();
-
-    if(sheetUser === inputUser && sheetPass === inputPass) {
-      const status = String(rows[i][4] || '').trim() || 'ใช้งาน';
-      const role = String(rows[i][5] || '').trim() || (sheetUser.toLowerCase() === 'admin' ? 'ผู้ดูแลระบบ' : 'ผู้ใช้');
-      if(status === 'รออนุมัติ') {
-        return { success: false, message: 'บัญชีของคุณยังรอการอนุมัติจากผู้ดูแลระบบ กรุณารอผู้ดูแลระบบอนุมัติก่อนเข้าสู่ระบบ' };
-      }
-      if(status === 'ระงับ') {
-        return { success: false, message: 'บัญชีของคุณถูกระงับการใช้งาน กรุณาติดต่อผู้ดูแลระบบ' };
-      }
-      return {
-        success: true,
-        userData: { username: sheetUser, fname: rows[i][2], tel: rows[i][3], role: role, status: status }
-      };
-    }
-  }
-  return { success: false, message: "Username หรือ Password ไม่ถูกต้อง" };
-}
-
-function registerUser(data) {
-  const sheet = ensureUsersSheet();
-  const rows = sheet.getDataRange().getValues();
-  const u = String(data.username).trim();
-  const p = String(data.password).trim();
-  const f = String(data.fname).trim();
-  const tel = String(data.tel || '').trim();
-
-  if(!u || !p || !f) return {success: false, message: "กรอกข้อมูลไม่ครบถ้วน (ต้องมี Username, Password และชื่อ-นามสกุล)"};
-
-  for(let i = 1; i < rows.length; i++) {
-    if(String(rows[i][0]).trim().toLowerCase() === u.toLowerCase()) {
-      return {success: false, message: "Username นี้ถูกใช้งานแล้ว กรุณาใช้ชื่ออื่น"};
-    }
-  }
-
-  sheet.appendRow([u, p, f, tel, 'รออนุมัติ', 'ผู้ใช้']);
-  return {success: true, message: "สมัครสมาชิกเรียบร้อย!<br>บัญชีของคุณ<b>รอการอนุมัติจากผู้ดูแลระบบ</b> จึงจะเข้าสู่ระบบได้"};
-}
-
-function getUsers(data) {
-  const sheet = ensureUsersSheet();
-  const rows = sheet.getDataRange().getValues();
-  const admin = String(data.username || '').trim();
-  let isAdmin = false;
-  for(let i = 1; i < rows.length; i++) {
-    if(String(rows[i][0]).trim() === admin && String(rows[i][5] || '').trim() === 'ผู้ดูแลระบบ') { isAdmin = true; break; }
-  }
-  if(!isAdmin) return {success: false, message: 'ไม่มีสิทธิ์ใช้งาน (เฉพาะผู้ดูแลระบบ)'};
-  const list = [];
-  for(let i = 1; i < rows.length; i++) {
-    if(String(rows[i][0]).trim() === '') continue;
-    list.push({
-      row: i + 1,
-      username: rows[i][0],
-      fname: rows[i][2],
-      tel: rows[i][3],
-      status: String(rows[i][4] || '').trim() || 'ใช้งาน',
-      role: String(rows[i][5] || '').trim() || 'ผู้ใช้'
-    });
-  }
-  return {success: true, data: list};
-}
-
-function setUserStatus(data) {
-  const sheet = ensureUsersSheet();
-  const rows = sheet.getDataRange().getValues();
-  const admin = String(data.admin || '').trim();
-  const target = String(data.username || '').trim();
-  const status = String(data.status || '').trim();
-
-  let isAdmin = false, targetRow = -1;
-  for(let i = 1; i < rows.length; i++) {
-    const u = String(rows[i][0]).trim();
-    if(u === admin && String(rows[i][5] || '').trim() === 'ผู้ดูแลระบบ') isAdmin = true;
-    if(u === target) targetRow = i + 1;
-  }
-  if(!isAdmin) return {success: false, message: 'ไม่มีสิทธิ์ใช้งาน (เฉพาะผู้ดูแลระบบ)'};
-  if(targetRow < 1) return {success: false, message: 'ไม่พบบัญชีผู้ใช้นี้'};
-  if(status === 'ใช้งาน' || status === 'ระงับ') {
-    try {
-      backupSheetRow(sheet, targetRow, 'USER_STATUS_EDIT_BEFORE', admin, target);
-    } catch (backupError) {
-      return { success: false, message: 'สำรองข้อมูลก่อนแก้ไขสถานะไม่สำเร็จ จึงยกเลิกการแก้ไข: ' + backupError.message };
-    }
-    sheet.getRange(targetRow, 5).setValue(status);
-    return {success: true, message: (status === 'ใช้งาน' ? '✅ เปิดใช้งาน' : '⛔ ระงับ') + 'บัญชี "' + target + '" เรียบร้อย'};
-  }
-  return {success: false, message: 'สถานะไม่ถูกต้อง'};
-}
 
 // --- เตรียมชีต DATA_SCHOOL + ADDR_SCHOOL (สร้างถ้ายังไม่มี + จัดเรียง Header) ---
 function ensureSheets() {
@@ -392,7 +244,7 @@ function getSchoolData(id) {
 }
 
 // --- บันทึกพิกัดแผนที่ลงคอลัมน์ K ของ ADDR_SCHOOL (ไม่แตะคอลัมน์อื่น) ---
-function saveSchoolPin(payload) {
+function saveSchoolPin(payload, user) {
   const ss = SpreadsheetApp.openById(SHEET_ID);
   const p = (typeof payload === 'object' && payload !== null) ? payload : {};
   const id = String(p.id || '').trim();
@@ -407,7 +259,7 @@ function saveSchoolPin(payload) {
   for (let i = 0; i < ids.length; i++) {
     if (String(ids[i][0]).trim() === id) {
       try {
-        backupSheetRow(sheet, SCHOOL_DATA_START_ROW + i, 'PIN_EDIT_BEFORE', '', id);
+        backupSheetRow(sheet, SCHOOL_DATA_START_ROW + i, 'PIN_EDIT_BEFORE', supervisorLabel_(user), id);
       } catch (backupError) {
         return { success: false, message: 'สำรองข้อมูลก่อนแก้ไขพิกัดไม่สำเร็จ จึงยกเลิกการแก้ไข: ' + backupError.message };
       }
@@ -420,7 +272,8 @@ function saveSchoolPin(payload) {
 
 // --- บันทึก/แก้ไขผลการนิเทศ + อัปเดตข้อมูลโรงเรียน ---
 // อัปเดต ADDR_SCHOOL เฉพาะคอลัมน์ B-J (col 2-10) — พิกัด (col 11) ไม่แตะ
-function saveSchoolEvaluation(payload) {
+function saveSchoolEvaluation(payload, user) {
+  payload = payload || {};
   const ss = SpreadsheetApp.openById(SHEET_ID);
   const t = payload.schoolData || {};
   const e = payload.evalData || {};
@@ -428,7 +281,7 @@ function saveSchoolEvaluation(payload) {
   const addrSheet = ss.getSheetByName(SHEET_ADDR_SCHOOL);
   ensureSheets();
   const dataSheet = ss.getSheetByName(SHEET_DATA_SCHOOL);
-  const supervisor = String(payload.supervisor || '');
+  const supervisor = supervisorLabel_(user); // จาก session ไม่ใช้ชื่อที่หน้าเว็บส่งมา
   const now = new Date();
   const detailsJSON = JSON.stringify({
     formType: e.formType || '',
@@ -452,6 +305,9 @@ function saveSchoolEvaluation(payload) {
 
   if(payload.editRow && !isNaN(payload.editRow)) {
     const row = Number(payload.editRow);
+    if (!rowMatchesId_(dataSheet, row, 2, t.id, 2) || (t.row && !rowMatchesId_(addrSheet, t.row, 1, t.id, SCHOOL_DATA_START_ROW))) {
+      return { success: false, message: 'รายการนี้ไม่ตรงกับโรงเรียนที่เลือก กรุณาโหลดประวัติใหม่' };
+    }
     try {
       backupSheetRow(dataSheet, row, 'EDIT_BEFORE', supervisor, t.id);
       if (addrSheet && t.row) backupSheetRow(addrSheet, Number(t.row), 'EDIT_ADDR_BEFORE', supervisor, t.id);
@@ -492,24 +348,15 @@ function saveSchoolEvaluation(payload) {
 }
 
 // --- ผู้ดูแลระบบ: ลบบันทึกผลนิเทศ (แถวใน DATA_SCHOOL) ---
-function deleteSchoolEvaluation(payload) {
+function deleteSchoolEvaluation(payload, user) {
   const p = (typeof payload === 'object' && payload !== null) ? payload : {};
-  const admin = String(p.admin || '').trim();
   const row = Number(p.row);
-  if(!admin || !row) return {success: false, message: 'ข้อมูลไม่ครบถ้วน'};
-  const sheet = ensureUsersSheet();
-  const rows = sheet.getDataRange().getValues();
-  let isAdmin = false;
-  for(let i = 1; i < rows.length; i++) {
-    if(String(rows[i][0]).trim() === admin && String(rows[i][5] || '').trim() === 'ผู้ดูแลระบบ') { isAdmin = true; break; }
-  }
-  if(!isAdmin) return {success: false, message: 'ไม่มีสิทธิ์ใช้งาน (เฉพาะผู้ดูแลระบบ)'};
   const ds = SpreadsheetApp.openById(SHEET_ID).getSheetByName(SHEET_DATA_SCHOOL);
-  if(!ds) return {success: false, message: 'ไม่พบชีต DATA_SCHOOL'};
-  if(row < 2 || row > ds.getLastRow()) return {success: false, message: 'ไม่พบแถวข้อมูล'};
+  if (!ds) return {success: false, message: 'ไม่พบชีต DATA_SCHOOL'};
+  if (!rowMatchesId_(ds, row, 2, p.id, 2)) return {success: false, message: 'รายการนี้ไม่ตรงกับโรงเรียนที่เลือก กรุณาโหลดประวัติใหม่'};
   try {
     const recordId = ds.getRange(row, 2).getValue();
-    backupSheetRow(ds, row, 'DELETE_BEFORE', admin, recordId);
+    backupSheetRow(ds, row, 'DELETE_BEFORE', user.username, recordId);
   } catch (backupError) {
     return { success: false, message: 'สำรองข้อมูลก่อนลบไม่สำเร็จ จึงยกเลิกการลบ: ' + backupError.message };
   }
@@ -689,7 +536,7 @@ function getUploads(payload) {
     return driveUploadError(error);
   }
 }
-function uploadFile(payload) {
+function uploadFile(payload, user) {
   const p = (typeof payload === 'object' && payload !== null) ? payload : {};
   const id = String(p.schoolId || '').trim();
   const filename = String(p.filename || '').trim();
@@ -722,46 +569,35 @@ function uploadFile(payload) {
     if (bytes.length > maxBytes) return { success: false, message: 'ไฟล์ใหญ่เกิน 8MB' };
     const blob = Utilities.newBlob(bytes, allowedTypes[extension], filename);
     const file = schoolFolder(id, true).createFile(blob);
+    if (user) file.setDescription(UPLOADER_TAG + user.username); // ใช้ตรวจสิทธิ์ตอนลบ
     return { success: true, message: 'อัปโหลด "' + filename + '" เรียบร้อยแล้ว', file: { id: file.getId(), name: file.getName() } };
   } catch (e) {
     return driveUploadError(e);
   }
 }
-function deleteUpload(payload) {
+// ลบได้เฉพาะผู้ดูแลระบบหรือผู้อัปโหลด และเฉพาะไฟล์ในโฟลเดอร์ของโรงเรียนที่ระบุ
+const UPLOADER_TAG = 'uploader:';
+function deleteUpload(payload, user) {
   const p = (typeof payload === 'object' && payload !== null) ? payload : {};
   const fileId = String(p.id || '').trim();
-  const username = String(p.username || '').trim();
   const schoolId = String(p.schoolId || '').trim();
-  if (!fileId || !username) return { success: false, message: 'ข้อมูลไม่ครบถ้วน' };
-  const users = ensureUsersSheet().getDataRange().getValues();
-  let ok = false;
-  let userSchool = '';
-  let isAdmin = false;
-  for (let i = 1; i < users.length; i++) {
-    if (String(users[i][0]).trim() === username) {
-      userSchool = String(users[i][4] || '').trim();
-      isAdmin = String(users[i][5] || '').trim() === 'ผู้ดูแลระบบ';
-      if (["ผู้ใช้", "ผู้ดูแลระบบ"].indexOf(String(users[i][5] || '').trim()) >= 0) ok = true;
-      break;
-    }
-  }
-  if (!ok) return { success: false, message: 'ไม่มีสิทธิ์ใช้งาน' };
-  // Ownership check: ไฟล์ต้องอยู่ในโฟลเดอร์โรงเรียนที่ user สังกัด (admin ดูได้ทุกโรงเรียน)
+  if (!fileId || !schoolId) return { success: false, message: 'ข้อมูลไม่ครบถ้วน' };
   try {
-    const f = DriveApp.getFileById(fileId);
-    const parents = f.getParents();
-    let fileSchool = '';
-    while (parents.hasNext()) {
-      const folder = parents.next();
-      if (folder.getId() !== DRIVE_FOLDER_ID) { fileSchool = folder.getName(); break; }
+    const folder = schoolFolder(schoolId, false);
+    let file = null;
+    const it = folder ? folder.getFiles() : null;
+    while (it && it.hasNext()) {
+      const f = it.next();
+      if (f.getId() === fileId) { file = f; break; }
     }
-    if (!isAdmin && fileSchool && fileSchool !== userSchool) {
-      return { success: false, message: 'ไม่มีสิทธิ์ลบไฟล์ของโรงเรียนอื่น' };
+    if (!file) return { success: false, message: 'ไม่พบไฟล์นี้ในโฟลเดอร์ของโรงเรียน' };
+    if (user.role !== ROLE_ADMIN && file.getDescription() !== UPLOADER_TAG + user.username) {
+      return { success: false, message: 'ลบได้เฉพาะผู้อัปโหลดไฟล์หรือผู้ดูแลระบบ' };
     }
-    f.setTrashed(true);
+    file.setTrashed(true);
     return { success: true, message: 'ลบไฟล์เรียบร้อยแล้ว' };
   } catch (e) {
-    return { success: false, message: 'ไม่พบไฟล์: ' + e.message };
+    return driveUploadError(e);
   }
 }
 
@@ -921,7 +757,7 @@ function getAreaEvaluations(id) {
   return { success: true, data: list };
 }
 
-function saveAreaEvaluation(payload) {
+function saveAreaEvaluation(payload, user) {
   const p = (typeof payload === 'object' && payload !== null) ? payload : {};
   const id = String(p.id || '').trim();
   const name = String(p.name || '').trim();
@@ -929,11 +765,11 @@ function saveAreaEvaluation(payload) {
   const details = p.details || {};
   if (!details.ratings || !Object.keys(details.ratings).length) return { success: false, message: 'กรุณาให้คะแนนอย่างน้อย 1 ข้อ' };
   const sheet = ensureAreaEvaluationsSheet();
-  sheet.appendRow([new Date(), id, name, details.visitDate || '', String(p.supervisor || ''), JSON.stringify(details)]);
+  sheet.appendRow([new Date(), id, name, details.visitDate || '', supervisorLabel_(user), JSON.stringify(details)]);
   return { success: true, message: 'บันทึกแบบนิเทศทั่วไประดับพื้นที่เรียบร้อยแล้ว' };
 }
 
-function updateAreaEvaluation(payload) {
+function updateAreaEvaluation(payload, user) {
   const p = (typeof payload === 'object' && payload !== null) ? payload : {};
   const id = String(p.id || '').trim();
   const name = String(p.name || '').trim();
@@ -946,7 +782,7 @@ function updateAreaEvaluation(payload) {
   if (row > sheet.getLastRow()) return { success: false, message: 'ไม่พบรายการ AREA_EVALUATIONS ที่ต้องการแก้ไข' };
   const oldId = String(sheet.getRange(row, 2).getValue() || '').trim();
   if (oldId !== id) return { success: false, message: 'รายการนี้ไม่ตรงกับสถานศึกษาที่เลือก' };
-  backupSheetRow(sheet, row, 'แก้ไขแบบนิเทศทั่วไประดับพื้นที่', String(p.supervisor || ''), id);
-  sheet.getRange(row, 1, 1, AREA_EVALUATION_HEADERS.length).setValues([[new Date(), id, name, details.visitDate || '', String(p.supervisor || ''), JSON.stringify(details)]]);
+  backupSheetRow(sheet, row, 'แก้ไขแบบนิเทศทั่วไประดับพื้นที่', supervisorLabel_(user), id);
+  sheet.getRange(row, 1, 1, AREA_EVALUATION_HEADERS.length).setValues([[new Date(), id, name, details.visitDate || '', supervisorLabel_(user), JSON.stringify(details)]]);
   return { success: true, message: 'แก้ไขแบบนิเทศทั่วไประดับพื้นที่เรียบร้อยแล้ว' };
 }
