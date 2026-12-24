@@ -73,7 +73,7 @@ function apiRoutes_() {
     register: { access: 'public', run: p => registerUser(p) },
     getPing: { access: 'public', run: () => ({ success: true, message: getPing() }) },
     getSchoolListPublic: { access: 'public', run: () => getSchoolList() },
-    getStatsPublic: { access: 'public', run: () => getStatsSchool() },
+    getStatsPublic: { access: 'public', run: () => getStatsSchool(true) },
 
     getSchoolList: { access: 'user', run: () => getSchoolList() },
     getStatsSchool: { access: 'user', run: () => getStatsSchool() },
@@ -387,9 +387,25 @@ function debugSchools() {
 }
 
 // --- สถิติระบบนิเทศโรงเรียนเอกชน (ADDR_SCHOOL + DATA_SCHOOL + USERS) ---
-function getStatsSchool() {
+// ร้อยละส่วนที่ 1 ของแบบนิเทศทั่วไประดับพื้นที่: รวมข้อ 1-22 / 44 ตามคู่มือ (N/A = 0 เหมือนแบบเต็มรูปแบบ)
+// ตอบไม่ครบ 22 ข้อคืนค่า null เพื่อไม่ให้ดึงค่าเฉลี่ยลงโดยไม่ตรงความจริง
+function areaPercent_(ratings) {
+  let sum = 0;
+  for (let n = 1; n <= 22; n++) {
+    const v = ratings && ratings[n];
+    if (v === undefined || v === null || v === '') return null;
+    sum += Number(v) || 0;
+  }
+  return Math.round(sum / 44 * 100);
+}
+function levelOfPercent_(pct) {
+  return pct >= 80 ? 'ดีมาก' : pct >= 60 ? 'ดี' : pct >= 40 ? 'พอใช้' : 'ต้องปรับปรุง';
+}
+
+// isPublic: หน้าสาธารณะได้เฉพาะภาพรวม ไม่เปิดเผยคะแนนรายโรงเรียนของแบบระดับพื้นที่
+function getStatsSchool(isPublic) {
   const ss = SpreadsheetApp.openById(SHEET_ID);
-  let totalSchools = 0, totalEval = 0, sumPct = 0, sumPctN = 0;
+  let totalSchools = 0, totalEval = 0, areaEval = 0, sumPct = 0, sumPctN = 0;
   let staff = 0, students = 0;
   const typeCount = { 'แบบสอนสามัญ': 0, 'แบบสอนสามัญควบคู่ศาสนาอิสลาม': 0, 'การศึกษาสงเคราะห์': 0 };
   const levelCounts = { 'ดีมาก': 0, 'ดี': 0, 'พอใช้': 0, 'ต้องปรับปรุง': 0 };
@@ -426,6 +442,7 @@ function getStatsSchool() {
           if(levelCounts[lv] !== undefined) levelCounts[lv]++;
         }
         latest.push({
+          at: new Date(vals[i][0]).getTime() || 0,
           timestamp: formatDate(vals[i][0]),
           id: vals[i][1], name: vals[i][2],
           form: vals[i][3], pct: vals[i][9], level: vals[i][10]
@@ -433,6 +450,27 @@ function getStatsSchool() {
       }
     }
   }
+
+  const area = ss.getSheetByName(SHEET_AREA_EVALUATIONS);
+  if(area && area.getLastRow() >= 2) {
+    const vals = area.getRange(2, 1, area.getLastRow() - 1, AREA_EVALUATION_HEADERS.length).getValues();
+    for(let i = 0; i < vals.length; i++) {
+      if(String(vals[i][1] || '').trim() === '') continue;
+      totalEval++; areaEval++;
+      let details = {};
+      try { details = JSON.parse(vals[i][5] || '{}') || {}; } catch (e) {}
+      const pct = areaPercent_(details.ratings);
+      const level = pct === null ? '' : levelOfPercent_(pct);
+      if(pct !== null) { sumPct += pct; sumPctN++; levelCounts[level]++; }
+      latest.push({
+        at: new Date(vals[i][0]).getTime() || 0,
+        timestamp: formatDate(vals[i][0]),
+        id: vals[i][1], name: vals[i][2], form: 'นิเทศทั่วไประดับพื้นที่',
+        pct: pct === null || isPublic ? '' : pct, level: isPublic ? '' : level
+      });
+    }
+  }
+  latest.sort((a, b) => b.at - a.at);
 
   let totalUsers = 0;
   const users = ss.getSheetByName(SHEET_USERS);
@@ -451,13 +489,14 @@ function getStatsSchool() {
     data: {
       totalSchools: totalSchools,
       totalEval: totalEval,
+      areaEval: areaEval,
       totalUsers: totalUsers,
       staff: staff,
       students: students,
       typeCount: typeCount,
       avgPct: sumPctN ? Math.round(sumPct / sumPctN) : 0,
       levelCounts: levelCounts,
-      latest: latest.slice(0, 10)
+      latest: latest.slice(0, 10).map(({ at, ...rest }) => rest)
     }
   };
 }
