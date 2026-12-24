@@ -1112,7 +1112,7 @@ async function showDashboard() {
           <small>${esc(v.form || '')} · ${esc(v.timestamp)}</small>
         </div>
         <div class="dash-recent-score">
-          <span class="chip" style="background:${getColor(v.pct)};font-size:12px">${v.pct}% ${esc(v.level)}</span>
+          ${v.pct === '' || v.pct == null ? '<small>ยังให้คะแนนไม่ครบ</small>' : `<span class="chip" style="background:${getColor(v.pct)};font-size:12px">${v.pct}% ${esc(v.level)}</span>`}
         </div>
       </div>`).join('');
   } else if (rc) { rc.innerHTML = '<div class="empty">ยังไม่มีประวัติการนิเทศ</div>'; }
