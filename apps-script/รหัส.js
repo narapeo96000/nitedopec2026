@@ -85,6 +85,7 @@ function apiRoutes_() {
     updateAreaEvaluation: { access: 'user', run: (p, user) => updateAreaEvaluation(p, user) },
     saveSchoolPin: { access: 'user', run: (p, user) => saveSchoolPin(p, user) },
     getUploads: { access: 'user', run: p => getUploads(p) },
+    getUploadFile: { access: 'user', run: p => getUploadFile(p) },
     uploadFile: { access: 'user', run: (p, user) => uploadFile(p, user) },
     deleteUpload: { access: 'user', run: (p, user) => deleteUpload(p, user) },
     chat: { access: 'user', run: p => processChatbot(p) },
@@ -604,6 +605,31 @@ function uploadFile(payload, user) {
     return driveUploadError(e);
   }
 }
+// หาไฟล์เฉพาะในโฟลเดอร์ของโรงเรียนที่ระบุ จึงเข้าถึงไฟล์อื่นใน Drive ไม่ได้
+function findUpload_(schoolId, fileId) {
+  const folder = schoolFolder(schoolId, false);
+  const it = folder ? folder.getFiles() : null;
+  while (it && it.hasNext()) {
+    const f = it.next();
+    if (f.getId() === fileId) return f;
+  }
+  return null;
+}
+// ส่งเนื้อไฟล์ผ่าน API ให้ผู้ที่เข้าสู่ระบบแล้ว เพราะโฟลเดอร์ใน Drive ไม่แชร์สาธารณะ
+function getUploadFile(payload) {
+  const p = (typeof payload === 'object' && payload !== null) ? payload : {};
+  const fileId = String(p.id || '').trim();
+  const schoolId = String(p.schoolId || '').trim();
+  if (!fileId || !schoolId) return { success: false, message: 'ข้อมูลไม่ครบถ้วน' };
+  try {
+    const file = findUpload_(schoolId, fileId);
+    if (!file) return { success: false, message: 'ไม่พบไฟล์นี้ในโฟลเดอร์ของโรงเรียน' };
+    if (file.getSize() > 20 * 1024 * 1024) return { success: false, message: 'ไฟล์ใหญ่เกิน 20MB กรุณาติดต่อผู้ดูแลระบบ' };
+    return { success: true, data: { name: file.getName(), mime: file.getMimeType(), data64: Utilities.base64Encode(file.getBlob().getBytes()) } };
+  } catch (e) {
+    return driveUploadError(e);
+  }
+}
 // ลบได้เฉพาะผู้ดูแลระบบหรือผู้อัปโหลด และเฉพาะไฟล์ในโฟลเดอร์ของโรงเรียนที่ระบุ
 const UPLOADER_TAG = 'uploader:';
 function deleteUpload(payload, user) {
@@ -612,13 +638,7 @@ function deleteUpload(payload, user) {
   const schoolId = String(p.schoolId || '').trim();
   if (!fileId || !schoolId) return { success: false, message: 'ข้อมูลไม่ครบถ้วน' };
   try {
-    const folder = schoolFolder(schoolId, false);
-    let file = null;
-    const it = folder ? folder.getFiles() : null;
-    while (it && it.hasNext()) {
-      const f = it.next();
-      if (f.getId() === fileId) { file = f; break; }
-    }
+    const file = findUpload_(schoolId, fileId);
     if (!file) return { success: false, message: 'ไม่พบไฟล์นี้ในโฟลเดอร์ของโรงเรียน' };
     if (user.role !== ROLE_ADMIN && file.getDescription() !== UPLOADER_TAG + user.username) {
       return { success: false, message: 'ลบได้เฉพาะผู้อัปโหลดไฟล์หรือผู้ดูแลระบบ' };

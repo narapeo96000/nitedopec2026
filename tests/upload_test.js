@@ -20,10 +20,11 @@ const base = {
       getFiles: () => iterator(files),
       createFile(blob) {
         writes++;
+        const id = 'file-' + writes;
         const file = {
-          getId: () => 'file-' + writes, getName: () => blob.name,
+          getId: () => id, getName: () => blob.name,
           getSize: () => blob.bytes.length, getDateCreated: () => new Date(),
-          getMimeType: () => blob.mime, getUrl: () => 'https://example.test/file',
+          getMimeType: () => blob.mime, getBlob: () => ({ getBytes: () => blob.bytes }), getUrl: () => 'https://example.test/file',
           getDownloadUrl: () => 'https://example.test/download'
         };
         files.push(file);
@@ -39,7 +40,7 @@ const context = vm.createContext({
   DriveApp: { getFolderById: () => base },
   LockService: { getScriptLock: () => ({ waitLock: () => locks++, releaseLock: () => releases++ }) },
   Utilities: {
-    base64Decode: value => Buffer.from(value, 'base64'),
+    base64Decode: value => Buffer.from(value, 'base64'), base64Encode: bytes => Buffer.from(bytes).toString('base64'),
     newBlob: (bytes, mime, name) => ({ bytes, mime, name })
   }
 });
@@ -79,4 +80,12 @@ assert.equal(denied.success, false);
 assert.equal(denied.code, 'DRIVE_AUTH_REQUIRED');
 assert.equal(locks, releases, 'Folder lock must be released even when Drive rejects access');
 assert.equal(context.getUploads({ schoolId: 'school-b' }).success, true, 'Listing must remain read-only when write permission is absent');
+// เปิดไฟล์ผ่าน API: ได้เนื้อไฟล์เดิม และเข้าถึงไฟล์นอกโฟลเดอร์ของโรงเรียนไม่ได้
+driveError = null;
+const stored = context.uploadFile(filePayload('หลักฐาน.pdf', 'application/pdf', 'JVBERg==')).file;
+assert.deepEqual({ ...context.getUploadFile({ schoolId: 'school-a', id: stored.id }).data }, { name: 'หลักฐาน.pdf', mime: 'application/pdf', data64: 'JVBERg==' });
+assert.equal(context.getUploadFile({ schoolId: 'school-b', id: stored.id }).success, false);
+assert.equal(context.getUploadFile({ schoolId: 'school-a', id: 'outside' }).success, false);
+assert.equal(context.getUploadFile({ id: stored.id }).success, false);
+
 console.log('PASS: upload types, 8 MiB boundary, school folders, read-only listing and Drive permission errors');
