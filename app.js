@@ -147,6 +147,7 @@ const API_STATUS_TITLES = {
   saveAreaEvaluation: 'กำลังบันทึกข้อมูล',
   saveSchoolPin: 'กำลังบันทึกข้อมูล',
   setUserStatus: 'กำลังบันทึกข้อมูล',
+  getUploadFile: 'กำลังเปิดเอกสาร',
   uploadFile: 'กำลังอัปโหลดเอกสาร',
   deleteUpload: 'กำลังบันทึกข้อมูล',
   deleteSchoolEvaluation: 'กำลังบันทึกข้อมูล'
