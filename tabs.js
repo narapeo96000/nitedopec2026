@@ -989,7 +989,7 @@ async function showStatsPanel() {
   wrap.innerHTML = `
     <div class="stat-grid">
       <div class="stat-card"><b>${d.totalSchools}</b><span>สถานศึกษา</span></div>
-      <div class="stat-card"><b>${d.totalEval}</b><span>ครั้งที่นิเทศ</span></div>
+      <div class="stat-card"><b>${d.totalEval}</b><span>ครั้งที่นิเทศ${d.areaEval ? ` (ทั่วไป ${d.areaEval})` : ''}</span></div>
       <div class="stat-card"><b>${d.totalUsers}</b><span>ผู้ใช้ระบบ</span></div>
       <div class="stat-card"><b>${d.avgPct}</b><span>ค่าเฉลี่ย (%)</span></div>
     </div>
@@ -1001,7 +1001,7 @@ async function showStatsPanel() {
       <div class="stat-card"><b>${d.typeCount['การศึกษาสงเคราะห์'] || 0}</b><span>การศึกษาสงเคราะห์</span></div>
     </div>
     <div class="hist-list">` +
-    (d.latest.length ? d.latest.map(v => `<div class="hist-card"><b>${esc(v.name)}</b> · ${esc(v.form)} · ส่วนที่1 ${v.pct}% (${esc(v.level)}) · ${esc(v.timestamp)}</div>`).join('') : `<div class="empty">ยังไม่มีข้อมูลการนิเทศ</div>`) +
+    (d.latest.length ? d.latest.map(v => `<div class="hist-card"><b>${esc(v.name)}</b> · ${esc(v.form)} · ${v.pct === '' || v.pct == null ? 'ยังให้คะแนนไม่ครบ' : `ส่วนที่1 ${v.pct}% (${esc(v.level)})`} · ${esc(v.timestamp)}</div>`).join('') : `<div class="empty">ยังไม่มีข้อมูลการนิเทศ</div>`) +
     `</div>`;
 }
 
