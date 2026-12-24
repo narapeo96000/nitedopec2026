@@ -85,6 +85,7 @@ function apiRoutes_() {
     updateAreaEvaluation: { access: 'user', run: (p, user) => updateAreaEvaluation(p, user) },
     saveSchoolPin: { access: 'user', run: (p, user) => saveSchoolPin(p, user) },
     getUploads: { access: 'user', run: p => getUploads(p) },
+    getUploadFile: { access: 'user', run: p => getUploadFile(p) },
     uploadFile: { access: 'user', run: (p, user) => uploadFile(p, user) },
     deleteUpload: { access: 'user', run: (p, user) => deleteUpload(p, user) },
     chat: { access: 'user', run: p => processChatbot(p) },
@@ -475,6 +476,35 @@ function authorizeDriveAccess() {
   console.log(JSON.stringify(result));
   return result;
 }
+// เรียกจาก Editor เท่านั้น: ปิดการแชร์แบบ "ทุกคนที่มีลิงก์" ของที่เก็บข้อมูลนิเทศ (ไม่ลบไฟล์ ไม่ถอดสิทธิ์รายบัญชี)
+// รันซ้ำได้ โฟลเดอร์แม่ต้องปิดก่อนเพราะไฟล์ข้างในรับสิทธิ์สืบทอด
+function closePublicSharing() {
+  const folder = id => DriveApp.getFolderById(id), file = id => DriveApp.getFileById(id);
+  const PRIVATE = DriveApp.Access.PRIVATE, LINK = DriveApp.Access.ANYONE_WITH_LINK;
+  const lines = [
+    ['โฟลเดอร์แม่', folder, '1wn8-ezsaGWznPEmW-HzIOSj7TgdRYKdN', PRIVATE],
+    ['โฟลเดอร์หลักฐานเอกชน', folder, DRIVE_FOLDER_ID, PRIVATE],
+    ['โฟลเดอร์อัปโหลดตาดีกา', folder, '1VtD4QR04CNQ8haJTPsu-k7uqWwIPvc17', PRIVATE],
+    ['โฟลเดอร์อัปโหลดปอเนาะ', folder, '1dOhXS2i6iKO4_sT97ilspJhNLHYk1r15', PRIVATE],
+    ['ชีตกลาง', file, SHEET_ID, PRIVATE],
+    ['ชีตมัธยมศึกษา', file, '1ojkushQJ6-ueIvmTwhxqOQbsYAXMzVNMKS-UcyKfAQ0', PRIVATE],
+    // เอกสารที่หน้าเว็บทั้งสามระบบมีปุ่มดาวน์โหลดสาธารณะ
+    ['แผนนิเทศเอกชน (PDF)', file, '1gVkRj1wq8TjmxEZfq7cLJ035yUggpMaQ', LINK],
+    ['แผนนิเทศปอเนาะ (PDF)', file, '1nuGVzZshKssSgGjSSEkkWkDU8FVSkwTP', LINK],
+    ['แผนนิเทศตาดีกา (PDF)', file, '1qm2s3AO5r7A2h7HKuUnB_QmI5tKuTJVC', LINK]
+  ].map(([label, open, id, access]) => {
+    try {
+      open(id).setSharing(access, DriveApp.Permission.VIEW);
+      const ok = open(id).getSharingAccess() === access;
+      return (ok ? 'สำเร็จ' : 'ไม่สำเร็จ') + ': ' + label + (access === LINK ? ' เปิดให้ดาวน์โหลด' : ' ปิดแชร์');
+    } catch (e) {
+      return 'ไม่สำเร็จ: ' + label + ' - ' + e.message;
+    }
+  });
+  const summary = lines.join('\n');
+  console.log(summary);
+  return summary;
+}
 // เรียกจาก Editor เท่านั้น: ตรวจการสร้างโฟลเดอร์/ไฟล์ด้วยข้อมูลทดสอบ แล้วนำไปไว้ในถังขยะ
 function verifyUploadAccess() {
   authorizeDriveAccess();
@@ -575,6 +605,31 @@ function uploadFile(payload, user) {
     return driveUploadError(e);
   }
 }
+// หาไฟล์เฉพาะในโฟลเดอร์ของโรงเรียนที่ระบุ จึงเข้าถึงไฟล์อื่นใน Drive ไม่ได้
+function findUpload_(schoolId, fileId) {
+  const folder = schoolFolder(schoolId, false);
+  const it = folder ? folder.getFiles() : null;
+  while (it && it.hasNext()) {
+    const f = it.next();
+    if (f.getId() === fileId) return f;
+  }
+  return null;
+}
+// ส่งเนื้อไฟล์ผ่าน API ให้ผู้ที่เข้าสู่ระบบแล้ว เพราะโฟลเดอร์ใน Drive ไม่แชร์สาธารณะ
+function getUploadFile(payload) {
+  const p = (typeof payload === 'object' && payload !== null) ? payload : {};
+  const fileId = String(p.id || '').trim();
+  const schoolId = String(p.schoolId || '').trim();
+  if (!fileId || !schoolId) return { success: false, message: 'ข้อมูลไม่ครบถ้วน' };
+  try {
+    const file = findUpload_(schoolId, fileId);
+    if (!file) return { success: false, message: 'ไม่พบไฟล์นี้ในโฟลเดอร์ของโรงเรียน' };
+    if (file.getSize() > 20 * 1024 * 1024) return { success: false, message: 'ไฟล์ใหญ่เกิน 20MB กรุณาติดต่อผู้ดูแลระบบ' };
+    return { success: true, data: { name: file.getName(), mime: file.getMimeType(), data64: Utilities.base64Encode(file.getBlob().getBytes()) } };
+  } catch (e) {
+    return driveUploadError(e);
+  }
+}
 // ลบได้เฉพาะผู้ดูแลระบบหรือผู้อัปโหลด และเฉพาะไฟล์ในโฟลเดอร์ของโรงเรียนที่ระบุ
 const UPLOADER_TAG = 'uploader:';
 function deleteUpload(payload, user) {
@@ -583,13 +638,7 @@ function deleteUpload(payload, user) {
   const schoolId = String(p.schoolId || '').trim();
   if (!fileId || !schoolId) return { success: false, message: 'ข้อมูลไม่ครบถ้วน' };
   try {
-    const folder = schoolFolder(schoolId, false);
-    let file = null;
-    const it = folder ? folder.getFiles() : null;
-    while (it && it.hasNext()) {
-      const f = it.next();
-      if (f.getId() === fileId) { file = f; break; }
-    }
+    const file = findUpload_(schoolId, fileId);
     if (!file) return { success: false, message: 'ไม่พบไฟล์นี้ในโฟลเดอร์ของโรงเรียน' };
     if (user.role !== ROLE_ADMIN && file.getDescription() !== UPLOADER_TAG + user.username) {
       return { success: false, message: 'ลบได้เฉพาะผู้อัปโหลดไฟล์หรือผู้ดูแลระบบ' };

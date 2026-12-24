@@ -746,7 +746,7 @@ async function refreshFiles(schoolId = SELECTED ? String(SELECTED.id) : '') {
     <span class="file-ic">📄</span>
     <div class="file-info"><b>${esc(f.name)}</b><small>${f.sizeKb} KB · ${esc(f.date)}</small></div>
     <div class="file-act">
-      <a class="btn btn-mini" href="${esc(f.dl)}" target="_blank" rel="noopener">⬇️ เปิด/ดาวน์โหลด</a>
+      <button class="btn btn-mini" onclick="openUpload('${esc(f.id)}', this)">⬇️ เปิด/ดาวน์โหลด</button>
       <button class="btn btn-mini btn-del" onclick="deleteUpload('${esc(f.id)}')">🗑 ลบ</button>
     </div>
   </div>`).join('');
@@ -811,6 +811,27 @@ async function doUpload() {
       input.value = '';
       if (button) { button.disabled = false; button.textContent = '⬆️ อัปโหลด'; }
     }
+  }
+}
+
+// โหลดไฟล์ผ่าน API หลังเข้าสู่ระบบ (ลิงก์ Drive ไม่แชร์สาธารณะ)
+async function openUpload(id, button) {
+  if (!SELECTED || !SELECTED.id) return;
+  if (button) button.disabled = true;
+  try {
+    const r = await post('getUploadFile', { id, schoolId: SELECTED.id });
+    if (!r || !r.success) { toast((r || {}).message || 'เปิดไฟล์ไม่สำเร็จ', false); return; }
+    const bytes = Uint8Array.from(atob(r.data.data64), c => c.charCodeAt(0));
+    const url = URL.createObjectURL(new Blob([bytes], { type: r.data.mime }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = r.data.name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  } finally {
+    if (button) button.disabled = false;
   }
 }
 
