@@ -78,12 +78,13 @@ function apiRoutes_() {
     getSchoolList: { access: 'user', run: () => getSchoolList() },
     getStatsSchool: { access: 'user', run: () => getStatsSchool() },
     getSchoolData: { access: 'user', run: p => getSchoolData(p) },
-    getSchoolEvaluations: { access: 'user', run: p => getSchoolEvaluations(p) },
-    saveSchoolEvaluation: { access: 'user', run: (p, user) => saveSchoolEvaluation(p, user) },
-    getAreaEvaluations: { access: 'user', run: p => getAreaEvaluations(p) },
-    saveAreaEvaluation: { access: 'user', run: (p, user) => saveAreaEvaluation(p, user) },
-    updateAreaEvaluation: { access: 'user', run: (p, user) => updateAreaEvaluation(p, user) },
-    saveSchoolPin: { access: 'user', run: (p, user) => saveSchoolPin(p, user) },
+    getSchoolEvaluations: { access: 'user', run: (p, user) => getSchoolEvaluations(p, user) },
+    saveSchoolEvaluation: { access: 'user', run: (p, user) => withWriteLock_(() => saveSchoolEvaluation(p, user)) },
+    getAreaEvaluations: { access: 'user', run: (p, user) => getAreaEvaluations(p, user) },
+    saveAreaEvaluation: { access: 'user', run: (p, user) => withWriteLock_(() => saveAreaEvaluation(p, user)) },
+    updateAreaEvaluation: { access: 'user', run: (p, user) => withWriteLock_(() => updateAreaEvaluation(p, user)) },
+    deleteAreaEvaluation: { access: 'user', run: (p, user) => withWriteLock_(() => deleteAreaEvaluation(p, user)) },
+    saveSchoolPin: { access: 'user', run: (p, user) => withWriteLock_(() => saveSchoolPin(p, user)) },
     getUploads: { access: 'user', run: p => getUploads(p) },
     getUploadFile: { access: 'user', run: p => getUploadFile(p) },
     uploadFile: { access: 'user', run: (p, user) => uploadFile(p, user) },
@@ -95,7 +96,7 @@ function apiRoutes_() {
       access: 'admin',
       run: (p, user) => changeUserStatus_(p, (sheet, row, target) => backupSheetRow(sheet, row, 'USER_STATUS_EDIT_BEFORE', user.username, target))
     },
-    deleteSchoolEvaluation: { access: 'admin', run: (p, user) => deleteSchoolEvaluation(p, user) },
+    deleteSchoolEvaluation: { access: 'admin', run: (p, user) => withWriteLock_(() => deleteSchoolEvaluation(p, user)) },
     debugSchools: { access: 'admin', run: () => debugSchools() }
   };
 }
@@ -110,7 +111,7 @@ function doPost(e) {
     return ContentService.createTextOutput(JSON.stringify(res))
       .setMimeType(ContentService.MimeType.JSON);
   } catch (error) {
-    return ContentService.createTextOutput(JSON.stringify({ success: false, message: error.message }))
+    return ContentService.createTextOutput(JSON.stringify(serverError_(error)))
       .setMimeType(ContentService.MimeType.JSON);
   }
 }
@@ -147,7 +148,7 @@ function formatDate(d) {
 }
 
 // --- ดึงประวัติการนิเทศของโรงเรียนที่เลือก (จาก DATA_SCHOOL) ---
-function getSchoolEvaluations(id) {
+function getSchoolEvaluations(id, user) {
   const ss = SpreadsheetApp.openById(SHEET_ID);
   id = String(id).trim();
   const list = [];
@@ -176,6 +177,7 @@ function getSchoolEvaluations(id) {
             level: rows[i][10],
             details: details,
             supervisor: rows[i][12],
+            canEdit: canEditRecord_(user, rows[i][12], details),
             lastEdit: formatDate(rows[i][13]),
             lastEditor: rows[i][14]
           });
@@ -264,27 +266,33 @@ function saveSchoolPin(payload, user) {
       } catch (backupError) {
         return { success: false, message: 'สำรองข้อมูลก่อนแก้ไขพิกัดไม่สำเร็จ จึงยกเลิกการแก้ไข: ' + backupError.message };
       }
-      sheet.getRange(SCHOOL_DATA_START_ROW + i, 11).setValue(coords);
+      sheet.getRange(SCHOOL_DATA_START_ROW + i, 11).setValue(cellText_(coords));
       return {success: true, message: 'บันทึกพิกัดแผนที่เรียบร้อย'};
     }
   }
   return {success: false, message: 'ไม่พบรหัสโรงเรียนในข้อมูล'};
 }
 
-// --- บันทึก/แก้ไขผลการนิเทศ + อัปเดตข้อมูลโรงเรียน ---
-// อัปเดต ADDR_SCHOOL เฉพาะคอลัมน์ B-J (col 2-10) — พิกัด (col 11) ไม่แตะ
+// --- บันทึก/แก้ไขผลการนิเทศ + อัปเดตข้อมูลโรงเรียนเฉพาะช่องที่แก้ (พิกัดมีคำสั่งแยก) ---
+const SCHOOL_REGISTER_COLUMNS = { name: 2, address: 3, dist: 4, subdist: 5, phone: 6, form: 7, admin: 8, staff: 9, students: 10 };
 function saveSchoolEvaluation(payload, user) {
   payload = payload || {};
-  const ss = SpreadsheetApp.openById(SHEET_ID);
   const t = payload.schoolData || {};
   const e = payload.evalData || {};
+  const id = String(t.id || '').trim();
+  const isEdit = !!payload.editRow;
+  const requestId = requestIdOf_(payload);
+  const checked = checkScores_(e, ['s1', 's2', 's3', 's4']);
+  if (checked.error) return { success: false, message: checked.error };
 
+  const ss = ensureSheets();
   const addrSheet = ss.getSheetByName(SHEET_ADDR_SCHOOL);
-  ensureSheets();
   const dataSheet = ss.getSheetByName(SHEET_DATA_SCHOOL);
+  const addrRow = findIdRow_(addrSheet, 1, SCHOOL_DATA_START_ROW, id, t.row);
+  if (!isEdit && !addrRow) return { success: false, message: 'ไม่พบรหัสโรงเรียนในทะเบียน กรุณาเลือกโรงเรียนใหม่' };
   const supervisor = supervisorLabel_(user); // จาก session ไม่ใช้ชื่อที่หน้าเว็บส่งมา
   const now = new Date();
-  const detailsJSON = JSON.stringify({
+  const details = {
     formType: e.formType || '',
     round: e.round || '',
     answers: e.answers || {},
@@ -302,59 +310,59 @@ function saveSchoolEvaluation(payload, user) {
     sigRecord: e.sigRecord || '',
     evalDate: e.evalDate || '',
     comment: e.comment || ''
-  });
+  };
 
-  if(payload.editRow && !isNaN(payload.editRow)) {
-    const row = Number(payload.editRow);
-    if (!rowMatchesId_(dataSheet, row, 2, t.id, 2) || (t.row && !rowMatchesId_(addrSheet, t.row, 1, t.id, SCHOOL_DATA_START_ROW))) {
-      return { success: false, message: 'รายการนี้ไม่ตรงกับโรงเรียนที่เลือก กรุณาโหลดประวัติใหม่' };
-    }
-    try {
-      backupSheetRow(dataSheet, row, 'EDIT_BEFORE', supervisor, t.id);
-      if (addrSheet && t.row) backupSheetRow(addrSheet, Number(t.row), 'EDIT_ADDR_BEFORE', supervisor, t.id);
-    } catch (backupError) {
-      return { success: false, message: 'สำรองข้อมูลก่อนแก้ไขไม่สำเร็จ จึงยกเลิกการแก้ไข: ' + backupError.message };
-    }
-    if(addrSheet && t.row) {
-      addrSheet.getRange(t.row, 2, 1, 9).setValues([[
-        t.name, t.address, t.dist, t.subdist, t.phone, t.form, t.admin, t.staff, t.students
-      ]]);
-    }
-    dataSheet.getRange(row, 4).setValue(e.formType);
-    dataSheet.getRange(row, 5).setValue(e.s1 !== undefined ? e.s1 : '');
-    dataSheet.getRange(row, 6).setValue(e.s2 !== undefined ? e.s2 : '');
-    dataSheet.getRange(row, 7).setValue(e.s3 !== undefined ? e.s3 : '');
-    dataSheet.getRange(row, 8).setValue(e.s4 !== undefined ? e.s4 : '');
-    dataSheet.getRange(row, 9).setValue(e.totalScore !== undefined ? e.totalScore : '');
-    dataSheet.getRange(row, 10).setValue(e.pct !== undefined && e.pct !== null ? e.pct : '');
-    dataSheet.getRange(row, 11).setValue(e.level);
-    dataSheet.getRange(row, 12).setValue(detailsJSON);
-    dataSheet.getRange(row, 14).setValue(now);
-    dataSheet.getRange(row, 15).setValue(supervisor);
+  let row = 0;
+  if (isEdit) {
+    row = findRecordRow_(dataSheet, id, payload.editRow, payload.editTimestamp);
+    if (!row) return RECORD_GONE;
+  } else {
+    const saved = findSavedRow_(dataSheet, id, user, requestId, details, 12, e.formType);
+    if (saved && saved.same) return { success: true, duplicate: true, message: 'รายการนี้บันทึกไว้แล้ว ระบบไม่ได้บันทึกซ้ำ' };
+    if (saved) row = saved.row;
+  }
+  const old = row ? dataSheet.getRange(row, 1, 1, DATA_HEADERS.length).getValues()[0] : null;
+  const oldDetails = old ? parseDetails_(old[11]) : {};
+  if (old && !canEditRecord_(user, old[12], oldDetails)) return NOT_OWNER;
+  details._meta = Object.assign({}, old ? oldDetails._meta : { owner: user.username, requestId: requestId });
+  if (old) { details._meta.editedBy = user.username; details._meta.editedAt = formatDate(now); }
+  const detailsJSON = JSON.stringify(details);
+  const tooLong = detailsTooLong_(detailsJSON);
+  if (tooLong) return { success: false, message: tooLong };
+
+  const register = addrRow ? registerChanges_(addrSheet, addrRow, SCHOOL_REGISTER_COLUMNS, ['staff', 'students'], t, payload.schoolBase) : { cells: [] };
+  if (register.error) return { success: false, message: register.error };
+  try {
+    if (old) backupSheetRow(dataSheet, row, 'EDIT_BEFORE', supervisor, id);
+    if (register.cells.length) backupSheetRow(addrSheet, addrRow, 'EDIT_ADDR_BEFORE', supervisor, id);
+  } catch (backupError) {
+    return { success: false, message: 'สำรองข้อมูลก่อนแก้ไขไม่สำเร็จ จึงยกเลิกการแก้ไข: ' + backupError.message };
+  }
+  writeCells_(addrSheet, addrRow, register.cells);
+
+  const result = [cellText_(e.formType)].concat(checked.scores, checked.total, checked.pct, checked.level, detailsJSON);
+  const registerNote = register.cells.length ? ' และปรับปรุงทะเบียนโรงเรียนแล้ว' : '';
+  if (old) {
+    dataSheet.getRange(row, 4, 1, 9).setValues([result]);
+    dataSheet.getRange(row, 14, 1, 2).setValues([[now, cellText_(supervisor)]]);
     return {
       success: true,
-      message: 'แก้ไขผลการนิเทศเรียบร้อยแล้ว!<br>แก้ไขครั้งล่าสุด: ' + formatDate(now) + ' โดย ' + supervisor,
+      message: 'แก้ไขผลการนิเทศเรียบร้อยแล้ว' + registerNote + '<br>แก้ไขครั้งล่าสุด: ' + formatDate(now) + ' โดย ' + supervisor,
       lastEdit: formatDate(now),
       lastEditor: supervisor
     };
   }
-
-  dataSheet.appendRow([now, t.id, t.name, e.formType,
-    e.s1 !== undefined ? e.s1 : '', e.s2 !== undefined ? e.s2 : '',
-    e.s3 !== undefined ? e.s3 : '', e.s4 !== undefined ? e.s4 : '',
-    e.totalScore !== undefined ? e.totalScore : '',
-    e.pct !== undefined && e.pct !== null ? e.pct : '', e.level,
-    detailsJSON, supervisor, now, supervisor]);
-  return {success: true, message: 'อัปเดตข้อมูลโรงเรียน และบันทึกผลการนิเทศเรียบร้อยแล้ว!', lastEdit: formatDate(now), lastEditor: supervisor};
+  dataSheet.appendRow([now, registerId_(addrSheet, addrRow, 1), cellText_(t.name)].concat(result, cellText_(supervisor), now, cellText_(supervisor)));
+  return { success: true, message: 'บันทึกผลการนิเทศเรียบร้อยแล้ว' + registerNote, lastEdit: formatDate(now), lastEditor: supervisor };
 }
 
 // --- ผู้ดูแลระบบ: ลบบันทึกผลนิเทศ (แถวใน DATA_SCHOOL) ---
 function deleteSchoolEvaluation(payload, user) {
   const p = (typeof payload === 'object' && payload !== null) ? payload : {};
-  const row = Number(p.row);
   const ds = SpreadsheetApp.openById(SHEET_ID).getSheetByName(SHEET_DATA_SCHOOL);
   if (!ds) return {success: false, message: 'ไม่พบชีต DATA_SCHOOL'};
-  if (!rowMatchesId_(ds, row, 2, p.id, 2)) return {success: false, message: 'รายการนี้ไม่ตรงกับโรงเรียนที่เลือก กรุณาโหลดประวัติใหม่'};
+  const row = findRecordRow_(ds, p.id, p.row, p.timestamp);
+  if (!row) return RECORD_GONE;
   try {
     const recordId = ds.getRange(row, 2).getValue();
     backupSheetRow(ds, row, 'DELETE_BEFORE', user.username, recordId);
@@ -820,7 +828,7 @@ function ensureAreaEvaluationsSheet() {
   return sheet;
 }
 
-function getAreaEvaluations(id) {
+function getAreaEvaluations(id, user) {
   const schoolId = String(typeof id === 'object' && id !== null ? (id.id || '') : id || '').trim();
   if (!schoolId) return { success: false, message: 'ไม่พบรหัสโรงเรียน' };
   const sheet = ensureAreaEvaluationsSheet();
@@ -837,6 +845,7 @@ function getAreaEvaluations(id) {
         timestamp: formatDate(rows[i][0]),
         evalDate: details.visitDate || '',
         supervisor: rows[i][4] || '',
+        canEdit: canEditRecord_(user, rows[i][4], details),
         details
       });
     }
@@ -845,32 +854,71 @@ function getAreaEvaluations(id) {
   return { success: true, data: list };
 }
 
-function saveAreaEvaluation(payload, user) {
+const AREA_ITEM_COUNT = 30;
+// ตรวจแบบระดับพื้นที่ คืน { error } หรือ { id, name, details } ที่ตัดค่าซึ่งหน้าเว็บไม่มีสิทธิ์กำหนดออกแล้ว
+function checkAreaPayload_(payload) {
   const p = (typeof payload === 'object' && payload !== null) ? payload : {};
   const id = String(p.id || '').trim();
   const name = String(p.name || '').trim();
-  if (!id || !name) return { success: false, message: 'กรุณาเลือกสถานศึกษา' };
-  const details = p.details || {};
-  if (!details.ratings || !Object.keys(details.ratings).length) return { success: false, message: 'กรุณาให้คะแนนอย่างน้อย 1 ข้อ' };
+  if (!id || !name) return { error: 'กรุณาเลือกสถานศึกษา' };
+  const details = Object.assign({}, p.details);
+  delete details._meta;
+  const ratings = details.ratings || {};
+  const items = Object.keys(ratings).filter(n => String(ratings[n] == null ? '' : ratings[n]) !== '');
+  if (!items.length) return { error: 'กรุณาให้คะแนนอย่างน้อย 1 ข้อ' };
+  if (items.some(n => !/^\d+$/.test(n) || Number(n) < 1 || Number(n) > AREA_ITEM_COUNT || ['0', '1', '2', 'N/A'].indexOf(String(ratings[n])) < 0)) {
+    return { error: 'คะแนนรายข้อไม่ถูกต้อง (ใช้ได้เฉพาะ 2, 1, 0 หรือ N/A)' };
+  }
+  const dateError = visitDateError_(details.visitDate);
+  if (dateError) return { error: dateError };
+  const tooLong = detailsTooLong_(JSON.stringify(details));
+  return tooLong ? { error: tooLong } : { id: id, name: name, details: details };
+}
+
+function saveAreaEvaluation(payload, user) {
+  const checked = checkAreaPayload_(payload);
+  if (checked.error) return { success: false, message: checked.error };
+  const addr = SpreadsheetApp.openById(SHEET_ID).getSheetByName(SHEET_ADDR_SCHOOL);
+  const addrRow = findIdRow_(addr, 1, SCHOOL_DATA_START_ROW, checked.id);
+  if (!addrRow) return { success: false, message: 'ไม่พบรหัสโรงเรียนในทะเบียน กรุณาเลือกโรงเรียนใหม่' };
   const sheet = ensureAreaEvaluationsSheet();
-  sheet.appendRow([new Date(), id, name, details.visitDate || '', supervisorLabel_(user), JSON.stringify(details)]);
+  const requestId = requestIdOf_(payload);
+  const saved = findSavedRow_(sheet, checked.id, user, requestId, checked.details, 6);
+  if (saved && saved.same) return { success: true, duplicate: true, message: 'รายการนี้บันทึกไว้แล้ว ระบบไม่ได้บันทึกซ้ำ' };
+  if (saved) return writeAreaEdit_(sheet, saved.row, checked, user);
+  checked.details._meta = { owner: user.username, requestId: requestId };
+  sheet.appendRow([new Date(), registerId_(addr, addrRow, 1), cellText_(checked.name), checked.details.visitDate, cellText_(supervisorLabel_(user)), JSON.stringify(checked.details)]);
   return { success: true, message: 'บันทึกแบบนิเทศทั่วไประดับพื้นที่เรียบร้อยแล้ว' };
 }
 
 function updateAreaEvaluation(payload, user) {
-  const p = (typeof payload === 'object' && payload !== null) ? payload : {};
-  const id = String(p.id || '').trim();
-  const name = String(p.name || '').trim();
-  const row = Number(p.editRow || 0);
-  const details = p.details || {};
-  if (!id || !name) return { success: false, message: 'กรุณาเลือกสถานศึกษา' };
-  if (!row || row < 2) return { success: false, message: 'ไม่พบรายการ AREA_EVALUATIONS ที่ต้องการแก้ไข' };
-  if (!details.ratings || !Object.keys(details.ratings).length) return { success: false, message: 'กรุณาให้คะแนนอย่างน้อย 1 ข้อ' };
+  const checked = checkAreaPayload_(payload);
+  if (checked.error) return { success: false, message: checked.error };
   const sheet = ensureAreaEvaluationsSheet();
-  if (row > sheet.getLastRow()) return { success: false, message: 'ไม่พบรายการ AREA_EVALUATIONS ที่ต้องการแก้ไข' };
-  const oldId = String(sheet.getRange(row, 2).getValue() || '').trim();
-  if (oldId !== id) return { success: false, message: 'รายการนี้ไม่ตรงกับสถานศึกษาที่เลือก' };
-  backupSheetRow(sheet, row, 'แก้ไขแบบนิเทศทั่วไประดับพื้นที่', supervisorLabel_(user), id);
-  sheet.getRange(row, 1, 1, AREA_EVALUATION_HEADERS.length).setValues([[new Date(), id, name, details.visitDate || '', supervisorLabel_(user), JSON.stringify(details)]]);
+  const row = findRecordRow_(sheet, checked.id, payload.editRow, payload.editTimestamp);
+  return row ? writeAreaEdit_(sheet, row, checked, user) : RECORD_GONE;
+}
+
+// คงเวลาบันทึกและผู้นิเทศเดิมไว้ ผู้แก้ไขอยู่ใน _meta และ logfile
+function writeAreaEdit_(sheet, row, checked, user) {
+  const old = sheet.getRange(row, 1, 1, AREA_EVALUATION_HEADERS.length).getValues()[0];
+  const oldDetails = parseDetails_(old[5]);
+  if (!canEditRecord_(user, old[4], oldDetails)) return NOT_OWNER;
+  backupSheetRow(sheet, row, 'แก้ไขแบบนิเทศทั่วไประดับพื้นที่', supervisorLabel_(user), checked.id);
+  checked.details._meta = Object.assign({}, oldDetails._meta, { editedBy: user.username, editedAt: formatDate(new Date()) });
+  sheet.getRange(row, 4).setValue(checked.details.visitDate);
+  sheet.getRange(row, 6).setValue(JSON.stringify(checked.details));
   return { success: true, message: 'แก้ไขแบบนิเทศทั่วไประดับพื้นที่เรียบร้อยแล้ว' };
+}
+
+function deleteAreaEvaluation(payload, user) {
+  const p = (typeof payload === 'object' && payload !== null) ? payload : {};
+  const sheet = ensureAreaEvaluationsSheet();
+  const row = findRecordRow_(sheet, p.id, p.row, p.timestamp);
+  if (!row) return RECORD_GONE;
+  const old = sheet.getRange(row, 1, 1, AREA_EVALUATION_HEADERS.length).getValues()[0];
+  if (!canEditRecord_(user, old[4], parseDetails_(old[5]))) return NOT_OWNER;
+  backupSheetRow(sheet, row, 'ลบแบบนิเทศทั่วไประดับพื้นที่', supervisorLabel_(user), String(p.id));
+  sheet.deleteRow(row);
+  return { success: true, message: 'ลบแบบนิเทศทั่วไประดับพื้นที่เรียบร้อยแล้ว' };
 }
