@@ -6,10 +6,18 @@ let EDIT_ROW = null;
 let AREA_FORM_STATE = {};
 let AREA_ACTIVE_SCHOOL = '';
 let AREA_EDIT_ROW = null;
+let AREA_EDIT_TIMESTAMP = '';
+let AREA_REQUEST_ID = '';
+let AREA_HISTORY = [];
+let AREA_SAVING = false;
+let EDIT_TIMESTAMP = '';
+let SAVE_REQUEST_ID = '';
+let HIST_LIST = [];
 let FORM_DIRTY = false;
 
 function markFormDirty() {
   FORM_DIRTY = true;
+  queueAreaDraft();
   const btn = $('#cancelEditBtn');
   if (btn) btn.style.display = EDIT_ROW ? 'block' : 'none';
 }
@@ -26,7 +34,54 @@ function hasUnsavedChanges() {
 
 function confirmDiscardChanges() {
   if (!hasUnsavedChanges()) return true;
-  return window.confirm('มีการแก้ไขข้อมูลนิเทศที่ยังไม่ได้บันทึก\nต้องการยกเลิกการแก้ไขและทิ้งข้อมูลหรือไม่?');
+  if (!window.confirm('มีการแก้ไขข้อมูลนิเทศที่ยังไม่ได้บันทึก\nต้องการยกเลิกการแก้ไขและทิ้งข้อมูลหรือไม่?')) return false;
+  clearAreaDraft();
+  setFormClean();
+  return true;
+}
+
+// ---------- ร่างอัตโนมัติของแบบระดับพื้นที่ (เก็บในเครื่องนี้ ไม่เกิน 7 วัน เฉพาะผู้ใช้คนเดิม) ----------
+const AREA_DRAFT_KEY = 'opec_area_draft';
+let AREA_DRAFT_TIMER = null;
+function queueAreaDraft() {
+  if (!AREA_REQUEST_ID) return;
+  clearTimeout(AREA_DRAFT_TIMER);
+  AREA_DRAFT_TIMER = setTimeout(saveAreaDraft, 800);
+}
+function saveAreaDraft() {
+  clearTimeout(AREA_DRAFT_TIMER);
+  if (!FORM_DIRTY || !SELECTED || !CURRENT_USER || !AREA_REQUEST_ID || AREA_ACTIVE_SCHOOL !== SELECTED.id) return;
+  try {
+    localStorage.setItem(AREA_DRAFT_KEY, JSON.stringify({
+      schoolId: SELECTED.id, username: CURRENT_USER.username, timestamp: new Date().toISOString(),
+      requestId: AREA_REQUEST_ID, editRow: AREA_EDIT_ROW, editTimestamp: AREA_EDIT_TIMESTAMP, state: AREA_FORM_STATE
+    }));
+  } catch (e) {}
+}
+function readAreaDraft(schoolId) {
+  try {
+    const d = JSON.parse(localStorage.getItem(AREA_DRAFT_KEY) || 'null');
+    if (!d || !d.state || !CURRENT_USER || d.username !== CURRENT_USER.username) return null;
+    if (Date.now() - new Date(d.timestamp).getTime() > 7 * 86400000) { clearAreaDraft(); return null; }
+    return schoolId === undefined || d.schoolId === schoolId ? d : null;
+  } catch (e) { return null; }
+}
+function clearAreaDraft() {
+  clearTimeout(AREA_DRAFT_TIMER);
+  try { localStorage.removeItem(AREA_DRAFT_KEY); } catch (e) {}
+}
+function resetAreaForm() {
+  AREA_FORM_STATE = {};
+  AREA_ACTIVE_SCHOOL = '';
+  AREA_EDIT_ROW = null;
+  AREA_EDIT_TIMESTAMP = '';
+  AREA_REQUEST_ID = '';
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden) saveAreaDraft(); });
+
+function todayLocal() {
+  const d = new Date();
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 }
 
 async function cancelEdit() {
@@ -186,7 +241,7 @@ function buildTab1() {
       { k: "จำนวนครู", value: SELECTED ? (SELECTED.staff||'') : '', p: "จำนวนครู/บุคลากร", dk: 'staff' },
       { k: "ผู้บริหาร", value: SELECTED ? (SELECTED.admin||'') : '', p: "ชื่อผู้บริหาร", dk: 'admin' },
       { k: "ผู้ให้ข้อมูล", value: '', p: "ชื่อ-ตำแหน่งผู้ให้ข้อมูล", dk: 'informant' },
-      { k: "วันที่นิเทศ", value: new Date().toISOString().slice(0,10), dk: 'evalDate' }
+      { k: "วันที่นิเทศ", value: todayLocal(), dk: 'evalDate' }
     ])}
     </div>
     <div class="sec-h">รอบการนิเทศ / ประเภทการนิเทศ</div>
@@ -384,7 +439,7 @@ function buildTab7() {
         { k: "ผู้บริหารสถานศึกษา", value: '', p: "ชื่อ - ลายมือชื่อ", dk: 'sigAdmin' },
         { k: "หัวหน้าคณะนิเทศ", value: CURRENT_USER ? CURRENT_USER.fname : '', p: "ชื่อหัวหน้าคณะนิเทศ", dk: 'sigLead' },
         { k: "ผู้บันทึกข้อมูล", value: CURRENT_USER ? CURRENT_USER.fname : '', p: "ชื่อผู้บันทึก", dk: 'sigRecord' },
-        { k: "วันที่", value: new Date().toISOString().slice(0,10), dk: 'sigDate' }
+        { k: "วันที่", value: todayLocal(), dk: 'sigDate' }
       ])}</div>
     </div>
   </div>`;
@@ -467,26 +522,19 @@ async function showAreaEvaluation() {
     return;
   }
   if (AREA_ACTIVE_SCHOOL !== SELECTED.id) {
+    resetAreaForm();
     AREA_ACTIVE_SCHOOL = SELECTED.id;
-    AREA_FORM_STATE = {};
-    AREA_EDIT_ROW = null;
   }
-  // โหลดรายละเอียดรายการล่าสุดจาก AREA_EVALUATIONS ก่อนสร้างฟอร์ม
-  // เพื่อให้ข้อมูลเดิมกลับมาแสดงในช่องกรอก คะแนน และหมายเหตุ
-  const history = await post('getAreaEvaluations', SELECTED.id);
-  const selectedHistory = history && history.success && Array.isArray(history.data)
-    ? (AREA_EDIT_ROW ? history.data.find(x => Number(x.row) === Number(AREA_EDIT_ROW)) : history.data[0])
-    : null;
-  const latestDetails = selectedHistory
-    ? selectedHistory.details
-    : null;
-  if (latestDetails && typeof latestDetails === 'object') {
-    AREA_FORM_STATE = JSON.parse(JSON.stringify(latestDetails));
-  } else if (!hasUnsavedChanges()) {
-    AREA_FORM_STATE = {};
+  const schoolId = SELECTED.id;
+  const history = await post('getAreaEvaluations', schoolId);
+  if (!SELECTED || SELECTED.id !== schoolId) return;
+  AREA_HISTORY = history && history.success && Array.isArray(history.data) ? history.data : [];
+  const editing = AREA_EDIT_ROW ? AREA_HISTORY.find(x => x.timestamp === AREA_EDIT_TIMESTAMP) : null;
+  if (AREA_EDIT_ROW && !editing) {
+    AREA_EDIT_ROW = null; AREA_EDIT_TIMESTAMP = '';
+    toast('ไม่พบรายการที่เลือกแก้ไขแล้ว อาจถูกลบไป', false);
   }
   const form = SCHOOLS.find(s => s.id === SELECTED.id) || SELECTED;
-  const checks = AREA_FORM_STATE.formTypes || [];
   const types = [
     { label: 'สามัญศึกษา', value: 'แบบสอนสามัญ' },
     { label: 'อิสลามควบคู่สามัญ', value: 'แบบสอนสามัญควบคู่ศาสนาอิสลาม' },
@@ -500,8 +548,26 @@ async function showAreaEvaluation() {
     if (value === 'การศึกษาสงเคราะห์') return formValue.includes('สงเคราะห์');
     return !formValue.includes('ควบคู่') && !formValue.includes('สงเคราะห์');
   };
+  // แบบใหม่เริ่มว่างเสมอ (นำมาเฉพาะข้อมูลทั่วไปของโรงเรียนจากครั้งก่อน) ส่วนการแก้ไขโหลดรายการเดิม
+  const latest = AREA_HISTORY[0] && AREA_HISTORY[0].details || {};
+  AREA_REQUEST_ID = newRequestId();
+  AREA_FORM_STATE = Object.assign({ schoolName: form.name, district: form.dist, formTypes: types.filter(x => isDefaultType(x.value)).map(x => x.value) },
+    editing ? JSON.parse(JSON.stringify(editing.details || {}))
+      : { visitDate: todayLocal(), gradeLevels: latest.gradeLevels || '', studentCount: latest.studentCount || '', teacherCount: latest.teacherCount || '' });
+  const draft = editing ? null : readAreaDraft(schoolId);
+  if (draft) {
+    if (window.confirm('พบแบบนิเทศของโรงเรียนนี้ที่ยังไม่ได้บันทึก เมื่อ ' + new Date(draft.timestamp).toLocaleString('th') + '\nต้องการทำต่อหรือไม่? (ยกเลิก = ทิ้งร่างแล้วเริ่มใหม่)')) {
+      AREA_FORM_STATE = draft.state;
+      AREA_REQUEST_ID = draft.requestId || AREA_REQUEST_ID;
+      AREA_EDIT_ROW = draft.editRow || null;
+      AREA_EDIT_TIMESTAMP = draft.editTimestamp || '';
+      FORM_DIRTY = true;
+    } else clearAreaDraft();
+  }
+  delete AREA_FORM_STATE._meta;
+  const checks = AREA_FORM_STATE.formTypes || [];
   const areaEditBanner = AREA_EDIT_ROW
-    ? `<span class="hint" style="color:#92400e">กำลังแก้ไขรายการย้อนหลัง แถวที่ ${AREA_EDIT_ROW}</span><button type="button" class="btn btn-mini" onclick="cancelAreaEdit()">ยกเลิกแก้ไข</button>`
+    ? `<span class="hint" style="color:#92400e">กำลังแก้ไขรายการที่บันทึกเมื่อ ${esc(AREA_EDIT_TIMESTAMP)}</span><button type="button" class="btn btn-mini" onclick="cancelAreaEdit()">ยกเลิกแก้ไข</button>`
     : '';
   wrap.innerHTML = `<div class="panel-head"><h2>🧭 แบบนิเทศทั่วไประดับพื้นที่</h2><div class="panel-actions">${areaEditBanner}</div></div>
     <div class="note" style="background:#ecfeff;border-left:4px solid #0e7490">แบบนิเทศนี้เป็นเครื่องมือแยกสำหรับการนิเทศระดับพื้นที่ อ้างอิงคู่มือ หน้า 11–15 โดยมีข้อ 1–22 สำหรับทุกสถานศึกษา และข้อ 23–30 ด้านที่ 6–7 แสดงให้ทุกโรงเรียนเห็นเพื่อประกอบการพิจารณา แต่ไม่บังคับตอบ โดยข้อมูลจะบันทึกแยกจากแบบนิเทศเดิม</div>
@@ -509,12 +575,12 @@ async function showAreaEvaluation() {
       <div class="grp"><div class="grp-h">1. ข้อมูลทั่วไป</div><div class="area-grid">
         ${areaTextField('schoolName','ชื่อโรงเรียน',form.name)}
         ${areaTextField('district','อำเภอ',form.dist)}
-        <div class="area-field"><span>รูปแบบการจัดการศึกษา มี 3 รูปแบบ</span><div class="area-checks">${types.map((t,i)=>`<label><input type="checkbox" data-area-type="${i}" ${checks.includes(t.value) || (!checks.length && isDefaultType(t.value))?'checked':''}> ${esc(t.label)}</label>`).join('')}</div></div>
+        <div class="area-field"><span>รูปแบบการจัดการศึกษา มี 3 รูปแบบ</span><div class="area-checks">${types.map((t,i)=>`<label><input type="checkbox" data-area-type="${i}" ${checks.includes(t.value)?'checked':''}> ${esc(t.label)}</label>`).join('')}</div></div>
         <div class="area-field"><span>ปักหมุด พิกัดแผนที่</span><div id="areaPinCard"></div></div>
         ${areaTextField('gradeLevels','ระดับชั้นที่เปิดสอน','')}
         ${areaTextField('studentCount','จำนวนนักเรียน','')}
         ${areaTextField('teacherCount','จำนวนครู','')}
-        ${areaTextField('visitDate','วันที่นิเทศ',new Date().toISOString().slice(0,10),'date')}
+        ${areaTextField('visitDate','วันที่นิเทศ *','','date')}
         ${areaTextField('classVisited','ชั้นเรียนที่ตรวจเยี่ยม','')}
         ${areaTextField('subject','รายวิชา','')}
         ${areaTextField('informant','ชื่อผู้ให้ข้อมูล','')}
@@ -522,42 +588,107 @@ async function showAreaEvaluation() {
       </div></div>
       <div class="grp"><div class="grp-h">2. จุดมุ่งหมายและวิธีดำเนินการ</div><p>ใช้สำหรับติดตามคุณภาพการบริหาร การนำหลักสูตรไปใช้ การจัดการเรียนรู้ และผลที่เกิดขึ้นกับผู้เรียน เพื่อค้นหาจุดแข็ง ประเด็นที่ควรพัฒนา และความต้องการสนับสนุนอย่างต่อเนื่อง</p><p>กระบวนการประกอบด้วยการสอบถามและสนทนา การพิจารณาข้อมูลและหลักฐานที่เกี่ยวข้อง การตรวจเยี่ยมชั้นเรียน และการสรุปสะท้อนผลร่วมกัน เครื่องมือนี้ใช้เพื่อพัฒนา ไม่ใช้จัดอันดับโรงเรียนหรือบุคลากร</p></div>
       <div class="grp"><div class="grp-h">เกณฑ์การพิจารณา</div><div class="table-wrap"><table class="tb"><thead><tr><th>ระดับ</th><th>ความหมาย</th></tr></thead><tbody><tr><td>2 ทำได้ชัดเจน</td><td>มีการดำเนินงานจริงและเห็นหลักฐานหรือผลจากการปฏิบัติ</td></tr><tr><td>1 กำลังพัฒนา</td><td>มีการดำเนินงานแล้วบางส่วน แต่ยังไม่ต่อเนื่องหรือไม่ชัดเจน</td></tr><tr><td>0 ต้องได้รับการช่วยเหลือ</td><td>ยังไม่พบการดำเนินงาน หรือเป็นประเด็นที่ควรได้รับการช่วยเหลือ</td></tr><tr><td>N/A</td><td>ไม่เกี่ยวข้องหรือมีข้อมูลไม่เพียงพอในการพิจารณาครั้งนี้</td></tr></tbody></table></div><p class="small text-muted">ไม่จำเป็นต้องตรวจเอกสารทุกฉบับ ให้เลือกเฉพาะหลักฐานที่สัมพันธ์กับประเด็นที่กำลังนิเทศ</p></div>
-      ${areaGroups.map((g,gi)=>`<div class="grp"><div class="grp-h">${esc(g.group)} <span class="small text-muted">(ข้อ ${gi < 5 ? (gi === 0 ? '1-4' : gi === 1 ? '5-8' : gi === 2 ? '9-14' : gi === 3 ? '15-18' : '19-22') : gi === 5 ? '23-26' : '27-30'}${gi >= 5 ? ' — ไม่บังคับตอบ' : ''})</span></div><div class="area-question">${gi===0?'คำถาม: โรงเรียนรู้หรือไม่ว่าต้องการพัฒนาผู้เรียนเรื่องใด และใช้ข้อมูลในการพัฒนาโรงเรียนจริงหรือไม่':gi===1?'คำถาม: หลักสูตรที่โรงเรียนกำหนดถูกนำไปใช้ในการจัดการเรียนรู้จริงหรือไม่':gi===2?'คำถาม: ในชั้นเรียน ผู้เรียนได้คิด ลงมือทำ และเกิดการเรียนรู้หรือไม่':gi===3?'คำถาม: ครูรู้ได้อย่างไรว่าผู้เรียนเกิดการเรียนรู้ และนำข้อมูลนั้นไปทำอะไรต่อ':gi===4?'คำถาม: มีหลักฐานอะไรแสดงว่าผู้เรียนเกิดการเรียนรู้และมีพัฒนาการ':gi===5?'':'คำถาม: การเรียนสองส่วนช่วยกันพัฒนาผู้เรียนหรือดำเนินไปคนละส่วน'}</div><div class="area-items">${g.items.map((q,qi)=>{const n=g.items.slice(0,qi).length+areaGroups.slice(0,gi).reduce((s,x)=>s+x.items.length,0)+1;const v=(AREA_FORM_STATE.ratings||{})[n]||'';const note=(AREA_FORM_STATE.notes||{})[n]||'';return `<div class="area-item"><div class="area-q"><b>${n}.</b> ${esc(q)}</div><div class="area-score">${['2','1','0','N/A'].map(x=>`<label class="score-choice score-${x==='N/A'?'na':x}"><input type="radio" name="area-score-${n}" value="${x}" data-area-score="${n}" ${v===x?'checked':''}> <span>${x}</span></label>`).join('')}</div><label class="area-field"><span>สิ่งที่พบ/หมายเหตุ</span><textarea data-area-note="${n}" rows="2" placeholder="บันทึกหลักฐานหรือข้อสังเกต">${esc(note)}</textarea></label>${n<=4?`<div class="area-evidence"><b>ตัวอย่างหลักฐาน:</b> แผนพัฒนาคุณภาพ แผนปฏิบัติการ ข้อมูลผู้เรียนและผลประเมิน SAR บันทึกนิเทศภายใน หรือการสนทนากับผู้บริหารและครู</div>`:''}</div>`}).join('')}</div></div>`).join('')}
-      <div class="area-actions"><button class="btn btn-primary" onclick="saveAreaEvaluation()">💾 บันทึกแบบนิเทศทั่วไประดับพื้นที่</button></div>
+      ${areaGroups.map((g,gi)=>`<div class="grp"><div class="grp-h">${esc(g.group)} <span class="small text-muted">(ข้อ ${gi < 5 ? (gi === 0 ? '1-4' : gi === 1 ? '5-8' : gi === 2 ? '9-14' : gi === 3 ? '15-18' : '19-22') : gi === 5 ? '23-26' : '27-30'}${gi >= 5 ? ' — ไม่บังคับตอบ' : ''})</span></div><div class="area-question">${gi===0?'คำถาม: โรงเรียนรู้หรือไม่ว่าต้องการพัฒนาผู้เรียนเรื่องใด และใช้ข้อมูลในการพัฒนาโรงเรียนจริงหรือไม่':gi===1?'คำถาม: หลักสูตรที่โรงเรียนกำหนดถูกนำไปใช้ในการจัดการเรียนรู้จริงหรือไม่':gi===2?'คำถาม: ในชั้นเรียน ผู้เรียนได้คิด ลงมือทำ และเกิดการเรียนรู้หรือไม่':gi===3?'คำถาม: ครูรู้ได้อย่างไรว่าผู้เรียนเกิดการเรียนรู้ และนำข้อมูลนั้นไปทำอะไรต่อ':gi===4?'คำถาม: มีหลักฐานอะไรแสดงว่าผู้เรียนเกิดการเรียนรู้และมีพัฒนาการ':gi===5?'':'คำถาม: การเรียนสองส่วนช่วยกันพัฒนาผู้เรียนหรือดำเนินไปคนละส่วน'}</div><div class="area-items">${g.items.map((q,qi)=>{const n=g.items.slice(0,qi).length+areaGroups.slice(0,gi).reduce((s,x)=>s+x.items.length,0)+1;const v=(AREA_FORM_STATE.ratings||{})[n]||'';const note=(AREA_FORM_STATE.notes||{})[n]||'';return `<div class="area-item"><div class="area-q"><b>${n}.</b> ${esc(q)}</div><div class="area-score" role="radiogroup" aria-label="คะแนนข้อ ${n}">${['2','1','0','N/A'].map(x=>`<label class="score-choice score-${x==='N/A'?'na':x}"><input type="radio" name="area-score-${n}" value="${x}" data-area-score="${n}" ${v===x?'checked':''}> <span>${x}</span></label>`).join('')}</div><label class="area-field"><span>สิ่งที่พบ/หมายเหตุ</span><textarea data-area-note="${n}" rows="2" placeholder="บันทึกหลักฐานหรือข้อสังเกต">${esc(note)}</textarea></label>${n<=4?`<div class="area-evidence"><b>ตัวอย่างหลักฐาน:</b> แผนพัฒนาคุณภาพ แผนปฏิบัติการ ข้อมูลผู้เรียนและผลประเมิน SAR บันทึกนิเทศภายใน หรือการสนทนากับผู้บริหารและครู</div>`:''}</div>`}).join('')}</div></div>`).join('')}
+      <div class="area-actions"><span id="areaProgress" class="small text-muted" aria-live="polite"></span><button class="btn btn-primary" id="areaSaveBtn" onclick="saveAreaEvaluation()">💾 ${AREA_EDIT_ROW ? 'บันทึกการแก้ไข' : 'บันทึกแบบนิเทศทั่วไประดับพื้นที่'}</button></div>
     </div><div class="form-wrap"><div class="grp"><div class="grp-h">ประวัติแบบนิเทศทั่วไประดับพื้นที่</div><div id="areaHistory" class="loading">กำลังโหลดประวัติ...</div></div></div>`;
   initPinBar('areaPinCard');
   wrap.querySelectorAll('[data-area-field]').forEach(x=>x.addEventListener('input',()=>{AREA_FORM_STATE[x.dataset.areaField]=x.value; markFormDirty();}));
   wrap.querySelectorAll('[data-area-type]').forEach(x=>x.addEventListener('change',()=>{AREA_FORM_STATE.formTypes=Array.from(wrap.querySelectorAll('[data-area-type]:checked')).map(c=>types[Number(c.dataset.areaType)].value); markFormDirty();}));
-  wrap.querySelectorAll('[data-area-score]').forEach(x=>x.addEventListener('change',()=>{AREA_FORM_STATE.ratings=AREA_FORM_STATE.ratings||{};AREA_FORM_STATE.ratings[x.dataset.areaScore]=x.value; markFormDirty();}));
+  wrap.querySelectorAll('[data-area-score]').forEach(x=>x.addEventListener('change',()=>{AREA_FORM_STATE.ratings=AREA_FORM_STATE.ratings||{};AREA_FORM_STATE.ratings[x.dataset.areaScore]=x.value; markFormDirty(); updateAreaProgress();}));
   wrap.querySelectorAll('[data-area-note]').forEach(x=>x.addEventListener('input',()=>{AREA_FORM_STATE.notes=AREA_FORM_STATE.notes||{};AREA_FORM_STATE.notes[x.dataset.areaNote]=x.value; markFormDirty();}));
-  const hw = $('#areaHistory');
-  hw.innerHTML = history && history.success && history.data.length ? `<table class="tb"><thead><tr><th>วันที่บันทึก</th><th>วันที่นิเทศ</th><th>ผู้นิเทศ</th><th>จัดการ</th></tr></thead><tbody>${history.data.map(x=>`<tr><td>${esc(x.timestamp)}</td><td>${esc(x.evalDate||'—')}</td><td>${esc(x.supervisor||'—')}</td><td><button type="button" class="btn btn-mini" onclick="editAreaEvaluation(${Number(x.row)})">✏️ แก้ไข</button></td></tr>`).join('')}</tbody></table>` : `<div class="empty">ยังไม่มีประวัติแบบนิเทศนี้สำหรับสถานศึกษาที่เลือก</div>`;
+  $('#areaHistory').className = '';
+  $('#areaHistory').innerHTML = history && history.success ? areaHistoryHtml()
+    : '<div class="empty">โหลดประวัติไม่สำเร็จ กรุณาตรวจอินเทอร์เน็ตแล้วเปิดแบบนิเทศใหม่</div>';
+  updateAreaProgress();
 }
 
-async function editAreaEvaluation(row) {
-  if (!SELECTED || !row) return;
+function missingAreaItems() {
+  const r = AREA_FORM_STATE.ratings || {};
+  return Array.from({ length: 22 }, (_, i) => i + 1).filter(n => r[n] === undefined || r[n] === '');
+}
+function updateAreaProgress() {
+  const box = $('#areaProgress');
+  if (!box) return;
+  const missing = missingAreaItems();
+  if (missing.length) { box.textContent = 'ให้คะแนนแล้ว ' + (22 - missing.length) + ' จาก 22 ข้อ'; return; }
+  const sum = Object.keys(AREA_FORM_STATE.ratings).filter(n => Number(n) <= 22).reduce((s, n) => s + (Number(AREA_FORM_STATE.ratings[n]) || 0), 0);
+  const pct = Math.round(sum / 44 * 100);
+  box.textContent = 'ครบ 22 ข้อ · ร้อยละ ' + pct + ' ระดับ ' + getLevel(pct);
+}
+
+function areaHistoryHtml() {
+  if (!AREA_HISTORY.length) return '<div class="empty">ยังไม่มีประวัติแบบนิเทศนี้สำหรับสถานศึกษาที่เลือก</div>';
+  return `<div class="table-wrap"><table class="tb"><thead><tr><th>วันที่บันทึก</th><th>วันที่นิเทศ</th><th>ผู้นิเทศ</th><th>จัดการ</th></tr></thead><tbody>${AREA_HISTORY.map((x, i) => `<tr><td>${esc(x.timestamp)}</td><td>${esc(x.evalDate || '—')}</td><td>${esc(x.supervisor || '—')}</td><td>${x.canEdit === false ? '<span class="small text-muted">เฉพาะผู้บันทึก</span>' : `<button type="button" class="btn btn-mini" onclick="editAreaEvaluation(${i})">✏️ แก้ไข</button> <button type="button" class="btn btn-mini btn-del" onclick="deleteAreaEvaluation(${i})">🗑 ลบ</button>`}</td></tr>`).join('')}</tbody></table></div>`;
+}
+
+async function editAreaEvaluation(index) {
+  const item = AREA_HISTORY[index];
+  if (!SELECTED || !item) return;
   if (!confirmDiscardChanges()) return;
-  setFormClean();
-  AREA_EDIT_ROW = Number(row);
+  AREA_ACTIVE_SCHOOL = SELECTED.id;
+  AREA_EDIT_ROW = Number(item.row);
+  AREA_EDIT_TIMESTAMP = item.timestamp;
   await showAreaEvaluation();
+}
+
+async function deleteAreaEvaluation(index) {
+  const item = AREA_HISTORY[index];
+  if (!SELECTED || !item) return;
+  if (!confirmDiscardChanges()) return;
+  if (!confirm('ยืนยันลบแบบนิเทศที่บันทึกเมื่อ ' + item.timestamp + ' ?')) return;
+  const onHistoryTab = $('#tab-hist') && $('#tab-hist').classList.contains('active');
+  const res = await post('deleteAreaEvaluation', { id: SELECTED.id, row: item.row, timestamp: item.timestamp });
+  toast((res && res.message) || 'ลบไม่สำเร็จ', !!(res && res.success));
+  AREA_EDIT_ROW = null;
+  AREA_EDIT_TIMESTAMP = '';
+  if (onHistoryTab) showEvalHistory(); else showAreaEvaluation();
 }
 
 async function cancelAreaEdit() {
   if (!confirmDiscardChanges()) return;
   AREA_EDIT_ROW = null;
-  setFormClean();
+  AREA_EDIT_TIMESTAMP = '';
   await showAreaEvaluation();
 }
 
+async function confirmMissingAreaItems() {
+  const missing = missingAreaItems();
+  if (!missing.length) return true;
+  const text = 'ยังไม่ได้ให้คะแนน ' + missing.length + ' ข้อ (ข้อ ' + missing.join(', ') + ') รายการนี้จะยังไม่มีร้อยละและระดับ';
+  if (!window.Swal) return confirm(text + '\nต้องการบันทึกต่อหรือไม่?');
+  const r = await Swal.fire({ icon: 'warning', title: 'ให้คะแนนยังไม่ครบ', text, showCancelButton: true, focusCancel: true, confirmButtonText: 'บันทึกทั้งที่ไม่ครบ', cancelButtonText: 'กลับไปกรอกต่อ' });
+  return r.isConfirmed;
+}
+
 async function saveAreaEvaluation() {
+  if (AREA_SAVING) return;
   if (!SELECTED) { toast('กรุณาเลือกสถานศึกษาก่อน', false); return; }
-  const payload = { id: SELECTED.id, name: SELECTED.name, supervisor: CURRENT_USER ? CURRENT_USER.fname + ' (' + CURRENT_USER.username + ')' : '', details: AREA_FORM_STATE };
-  if (!Object.keys(payload.details.ratings || {}).length) { toast('กรุณาให้คะแนนอย่างน้อย 1 ข้อ', false); return; }
-  const action = AREA_EDIT_ROW ? 'updateAreaEvaluation' : 'saveAreaEvaluation';
-  if (AREA_EDIT_ROW) payload.editRow = AREA_EDIT_ROW;
-  const res = await post(action, payload);
-  if (res && res.success) { setFormClean(); AREA_EDIT_ROW = null; toast(res.message || 'บันทึกแบบนิเทศแล้ว', true); showAreaEvaluation(); }
-  else toast((res && res.message) || 'บันทึกไม่สำเร็จ', false);
+  if (!Object.keys(AREA_FORM_STATE.ratings || {}).length) { toast('กรุณาให้คะแนนอย่างน้อย 1 ข้อ', false); return; }
+  const date = $('[data-area-field="visitDate"]');
+  const dateError = !AREA_FORM_STATE.visitDate ? 'กรุณาระบุวันที่นิเทศ' : AREA_FORM_STATE.visitDate > todayLocal() ? 'วันที่นิเทศต้องไม่เป็นวันในอนาคต' : '';
+  if (dateError) { toast(dateError, false); if (date) date.focus(); return; }
+  AREA_SAVING = true;
+  const btn = $('#areaSaveBtn');
+  if (btn) btn.disabled = true;
+  try {
+    if (!await confirmMissingAreaItems()) return;
+    saveAreaDraft();
+    const payload = { id: SELECTED.id, name: SELECTED.name, requestId: AREA_REQUEST_ID, details: AREA_FORM_STATE };
+    if (AREA_EDIT_ROW) { payload.editRow = AREA_EDIT_ROW; payload.editTimestamp = AREA_EDIT_TIMESTAMP; }
+    const res = await post(AREA_EDIT_ROW ? 'updateAreaEvaluation' : 'saveAreaEvaluation', payload);
+    if (res && res.success) {
+      setFormClean();
+      clearAreaDraft();
+      AREA_EDIT_ROW = null;
+      AREA_EDIT_TIMESTAMP = '';
+      await showAreaEvaluation();
+      window.scrollTo(0, 0);
+      toast(res.message || 'บันทึกแบบนิเทศแล้ว', true);
+    } else toast((res && res.message) || 'บันทึกไม่สำเร็จ', false);
+  } finally {
+    AREA_SAVING = false;
+    if (btn && btn.isConnected) btn.disabled = false;
+  }
 }
 
 function buildAll() {
@@ -613,7 +744,7 @@ function collectResult() {
   const basicData = {
     name: basic.name !== undefined && basic.name !== '' ? basic.name : t.name,
     id: t.id,
-    evalDate: basic.evalDate || new Date().toISOString().slice(0,10),
+    evalDate: basic.evalDate || todayLocal(),
     informant: basic.informant || ''
   };
   const selectedRound = STATE.evalMeta.formType || ROUNDS[0].v;
@@ -638,7 +769,7 @@ function collectResult() {
   evalData.sigAdmin = basic.sigAdmin || '';
   evalData.sigLead = basic.sigLead || '';
   evalData.sigRecord = basic.sigRecord || '';
-  evalData.evalDate = basic.sigDate || basic.evalDate || new Date().toISOString().slice(0,10);
+  evalData.evalDate = basic.sigDate || basic.evalDate || todayLocal();
   return { schoolData: { row: t.row, id: t.id, name: basicData.name, address: basic.address, dist: basic.dist, subdist: basic.subdist, phone: basic.phone, form: basic.form || f.form, admin: basic.admin, staff: basic.staff, students: basic.students }, evalData };
 }
 
@@ -653,11 +784,13 @@ async function saveResult(editRow) {
     toast("ยังไม่มีการให้คะแนนหรือบันทึกข้อมูล — หากต้องการบันทึก โปรดให้คะแนนอย่างน้อย 1 ข้อ", false);
     return;
   }
-  const res = await post('saveSchoolEvaluation', { ...payload, supervisor: CURRENT_USER ? (CURRENT_USER.fname + ' (' + CURRENT_USER.username + ')') : '', editRow: editRow || EDIT_ROW || null });
+  const res = await post('saveSchoolEvaluation', { ...payload, supervisor: CURRENT_USER ? (CURRENT_USER.fname + ' (' + CURRENT_USER.username + ')') : '', editRow: editRow || EDIT_ROW || null, editTimestamp: EDIT_TIMESTAMP, requestId: SAVE_REQUEST_ID || (SAVE_REQUEST_ID = newRequestId()), schoolBase: SELECTED });
   if (res && res.success) {
     toast(res.message || 'บันทึกเรียบร้อยแล้ว', true);
     clearDraft();
     EDIT_ROW = null;
+    EDIT_TIMESTAMP = '';
+    SAVE_REQUEST_ID = '';
     setFormClean();
     if (SELECTED) SELECTED = { ...SELECTED, ...payload.schoolData };
     showEvalHistory();
@@ -852,14 +985,16 @@ async function showEvalHistory() {
   const wrap = $('#histWrap');
   if (!SELECTED) { wrap.innerHTML = `<div class="empty">กรุณาเลือกสถานศึกษา เพื่อดูประวัติการนิเทศ</div>`; return; }
   wrap.innerHTML = `<div class="loading">กำลังโหลดข้อมูล...</div>`;
-  const r = await post('getSchoolEvaluations', SELECTED.id);
-  if (!r || !r.success) { wrap.innerHTML = `<div class="empty">โหลดไม่สำเร็จ</div>`; return; }
-  const list = r.data;
-  if (!list.length) {
-    wrap.innerHTML = `<div class="empty">ยังไม่มีประวัติการนิเทศของ ${esc(SELECTED.name)}</div>`;
-    return;
-  }
-  wrap.innerHTML = `<div class="hist-list">` + list.map((h, i) => {
+  const schoolId = SELECTED.id;
+  const area = await post('getAreaEvaluations', schoolId);
+  const r = await post('getSchoolEvaluations', schoolId);
+  if (!SELECTED || SELECTED.id !== schoolId) return;
+  if (!r || !r.success || !area || !area.success) { wrap.innerHTML = `<div class="empty">โหลดไม่สำเร็จ</div>`; return; }
+  AREA_HISTORY = area.data;
+  const list = HIST_LIST = r.data;
+  const areaHtml = `<div class="panel-head"><h2>📜 ประวัติการนิเทศ</h2></div><div class="grp"><div class="grp-h">แบบนิเทศทั่วไประดับพื้นที่ · ${esc(SELECTED.name)}</div>${areaHistoryHtml()}</div>`;
+  if (!list.length) { wrap.innerHTML = areaHtml; return; }
+  wrap.innerHTML = areaHtml + `<div class="grp-h" style="margin-top:16px">แบบเต็มรูปแบบ (ปิดรับบันทึกใหม่ ดูได้อย่างเดียว)</div><div class="hist-list">` + list.map((h, i) => {
     const d = h.details || {};
     return `<div class="hist-card">
       <div class="hist-top"><b>${esc(h.form || '')}</b><span>${esc(h.timestamp)}</span></div>
@@ -870,7 +1005,7 @@ async function showEvalHistory() {
         <div><b>ความต้องการสนับสนุน:</b> ${esc((d.support || []).join(' · ') || '-')}</div>
       </div>
       <div class="hist-actions">
-        <button class="btn" onclick="loadHistoryRow(${h.row})">🔎 เห็นรายละเอียด / แก้ไข</button>
+        ${INSPECTION_MODE === 'full' ? `<button class="btn" onclick="loadHistoryRow(${h.row})">🔎 เห็นรายละเอียด / แก้ไข</button>` : ''}
         ${CURRENT_USER && CURRENT_USER.role === 'ผู้ดูแลระบบ' ? `<button class="btn btn-del" onclick="deleteEvalRow(${h.row})">🗑 ลบ</button>` : ''}
       </div>
     </div>`;
@@ -879,7 +1014,8 @@ async function showEvalHistory() {
 
 async function deleteEvalRow(row) {
   if (!confirm("ยืนยันลบผลการนิเทศแถวนี้? (ทำแล้วไม่สามารถกู้คืน)")) return;
-  const r = await post('deleteSchoolEvaluation', { row, id: SELECTED ? SELECTED.id : '', admin: CURRENT_USER ? CURRENT_USER.username : '' });
+  const item = HIST_LIST.find(x => Number(x.row) === Number(row)) || {};
+  const r = await post('deleteSchoolEvaluation', { row, timestamp: item.timestamp, id: SELECTED ? SELECTED.id : '', admin: CURRENT_USER ? CURRENT_USER.username : '' });
   if (r && r.success) { toast("ลบเรียบร้อย", true); showEvalHistory(); }
   else toast((r && r.message) || "ลบไม่สำเร็จ", false);
 }
@@ -901,6 +1037,8 @@ async function loadHistoryRow(row) {
     evalMeta: { formType: (d.formType || '').indexOf('รอบที่ 3 (เพิ่มเติม)') === 0 ? 'รอบที่ 3 (เพิ่มเติม)' : (d.formType || 'รอบที่ 1 (ภาคเรียนที่ 1)'), round: d.round || '', roundOther: (d.formType || '').indexOf('รอบที่ 3 (เพิ่มเติม): ') === 0 ? d.formType.replace('รอบที่ 3 (เพิ่มเติม): ', '') : '' }
   };
   EDIT_ROW = Number(row);
+  EDIT_TIMESTAMP = rec.timestamp;
+  SAVE_REQUEST_ID = newRequestId();
   buildAll();
   // คืนค่า radios/checkbox อื่น ๆ ที่ buildTab ไม่ได้ render จาก STATE
   const ft = STATE.evalMeta.formType;

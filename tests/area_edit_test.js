@@ -18,3 +18,16 @@ assert.match(frontend, /AREA_EDIT_ROW\s*=\s*null/,
   'ต้องล้างแถวแก้ไขเมื่อยกเลิกหรือเปลี่ยนสถานศึกษา');
 
 console.log('area edit contract passed');
+
+// ส่งซ้ำได้เฉพาะคำสั่งที่มี requestId และไม่เก็บรหัสผ่านไว้ในเครื่อง
+{
+  const assert = require('node:assert/strict');
+  const read = f => require('node:fs').readFileSync(require('node:path').join(__dirname, '..', f), 'utf8');
+  const app = read('app.js'), tabs = read('tabs.js');
+  assert.match(app, /if \(!isRead && !\(payload && payload\.requestId\)\) retries = 1;/);
+  assert(!/REMEMBER_KEY, JSON\.stringify\(\{ u, p/.test(app));
+  assert.match(tabs, /requestId: AREA_REQUEST_ID/);
+  assert.match(tabs, /'deleteAreaEvaluation', \{ id: SELECTED\.id, row: item\.row, timestamp: item\.timestamp \}/);
+  assert.match(tabs, /x\.canEdit === false/);
+  console.log('PASS: safe retry, stored login, area delete');
+}
