@@ -118,7 +118,7 @@ function toast(msg, ok) {
   t.textContent = msg.replace(/<br\s*\/?>/gi, " ").replace(/<[^>]+>/g, "");
   t.className = "toast show " + (ok ? "ok" : "err");
   clearTimeout(t._tm);
-  t._tm = setTimeout(() => t.className = "toast", 3200);
+  t._tm = setTimeout(() => t.className = "toast", ok ? 3200 : 7000);
 }
 function getLevel(pct) {
   if (pct >= 80) return "ดีมาก";
@@ -129,7 +129,7 @@ function getLevel(pct) {
 function getColor(pct) {
   if (pct >= 80) return "#0f766e";
   if (pct >= 60) return "#2563eb";
-  if (pct >= 40) return "#d97706";
+  if (pct >= 40) return "#b45309";
   return "#dc2626";
 }
 
@@ -145,6 +145,8 @@ const API_STATUS_TITLES = {
   getUsers: 'กำลังเรียกใช้ข้อมูล',
   saveSchoolEvaluation: 'กำลังบันทึกข้อมูล',
   saveAreaEvaluation: 'กำลังบันทึกข้อมูล',
+  updateAreaEvaluation: 'กำลังบันทึกการแก้ไข',
+  deleteAreaEvaluation: 'กำลังลบข้อมูล',
   saveSchoolPin: 'กำลังบันทึกข้อมูล',
   setUserStatus: 'กำลังบันทึกข้อมูล',
   getUploadFile: 'กำลังเปิดเอกสาร',
@@ -194,7 +196,13 @@ async function askPasswordAgain() {
   return true;
 }
 
+// รหัสประจำการบันทึกหนึ่งครั้ง ส่งซ้ำด้วยรหัสเดิมแล้วเซิร์ฟเวอร์จะไม่เพิ่มรายการใหม่
+function newRequestId() {
+  return window.crypto && crypto.randomUUID ? crypto.randomUUID() : 'r-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12);
+}
+
 // --- Network retry (3 ครั้ง + exponential backoff) ---
+// คำสั่งเขียนที่ไม่มี requestId ห้ามส่งซ้ำเอง เพราะครั้งแรกอาจสำเร็จแล้วแต่คำตอบหายระหว่างทาง
 async function post(action, payload, retries = 3) {
   const res = await sendRequest(action, payload, retries);
   const canRetry = res && res.code === 'AUTH_REQUIRED' && CURRENT_USER && action !== 'login' && action !== 'logout';
@@ -203,6 +211,8 @@ async function post(action, payload, retries = 3) {
 }
 async function sendRequest(action, payload, retries) {
   const token = CURRENT_USER ? CURRENT_USER.sessionToken : undefined;
+  const isRead = /^(get|login$|logout$)/.test(action);
+  if (!isRead && !(payload && payload.requestId)) retries = 1;
   const statusOpened = openApiStatus(action);
   for (let i = 0; i < retries; i++) {
     try {
@@ -217,7 +227,11 @@ async function sendRequest(action, payload, retries) {
     } catch (e) {
       if (i === retries - 1) {
         if (statusOpened && window.Swal) Swal.close();
-        return { success: false, message: "เชื่อมต่อระบบล้มเหลว โปรดตรวจอินเทอร์เน็ตแล้วลองใหม่ (" + e.message + ")" };
+        return { success: false, code: 'NETWORK', message: isRead
+          ? 'เชื่อมต่อระบบไม่ได้ กรุณาตรวจอินเทอร์เน็ตแล้วลองใหม่'
+          : payload && payload.requestId
+            ? 'ยังยืนยันผลการบันทึกไม่ได้ ข้อมูลที่กรอกยังอยู่ครบ กดบันทึกอีกครั้งได้ ระบบจะไม่บันทึกซ้ำ'
+            : 'ยังยืนยันผลไม่ได้เพราะการเชื่อมต่อขาด กรุณาโหลดข้อมูลใหม่เพื่อตรวจสอบก่อนทำซ้ำ' };
       }
       await new Promise(r => setTimeout(r, 1000 * Math.pow(2, i)));
     }
@@ -376,15 +390,15 @@ function showLogin() {
           <button type="button" class="dash-stat-card" id="loginModeGeneral" onclick="loginPickInspectionMode('general')"><div class="dash-stat-icon">🧭</div><div class="dash-stat-label">นิเทศทั่วไป</div></button>
         </div>
         <div id="loginModeHint" class="hint">กรุณาเลือกรูปแบบการนิเทศ</div>
-        <label>Username</label>
+        <label for="username">Username</label>
         <input type="text" id="username" class="form-control mb-3" autocomplete="username">
-        <label>Password</label>
+        <label for="password">Password</label>
         <input type="password" id="password" class="form-control" autocomplete="current-password" onkeypress="if(event.key==='Enter')doLogin(event)">
         <div class="checkbox-row">
           <label><input type="checkbox" id="showPass" onchange="togglePw()"> แสดงรหัสผ่าน</label>
-          <label><input type="checkbox" id="rememberPass"> จดจำรหัสผ่าน</label>
+          <label><input type="checkbox" id="rememberPass"> จดจำชื่อผู้ใช้</label>
         </div>
-        <label>เลือกสถานศึกษาที่จะนิเทศ <span class="small text-muted">(พิมพ์ค้นหาได้)</span></label>
+        <label for="lgSchoolSearch">เลือกสถานศึกษาที่จะนิเทศ <span class="small text-muted">(พิมพ์ค้นหาได้)</span></label>
         <div class="position-relative">
           <input type="text" id="lgSchoolSearch" class="form-control" placeholder="ชื่อโรงเรียน / รหัส / ตำบล / อำเภอ..."
                  autocomplete="off" oninput="loginSchoolFilter(this.value)" onkeydown="loginSchoolKey(event)">
@@ -437,8 +451,8 @@ function showLogin() {
 
       <div class="card home-directory-card">
         <div class="card-title"><h4>🏫 ทำเนียบสถานศึกษาเอกชน</h4><span class="badge" id="dirCount">0 รายการ</span></div>
-        <label>🔍 ค้นหาโรงเรียน <span class="small text-muted">(กรองข้อมูลแบบทันที)</span></label>
-        <input type="text" id="dirSearch" class="form-control" placeholder="พิมพ์ รหัส / ชื่อโรงเรียน / ที่อยู่ / ตำบล / อำเภอ..." autocomplete="off" oninput="renderDir()">
+        <label for="dirSearch">🔍 ค้นหาโรงเรียน <span class="small text-muted">(กรองข้อมูลแบบทันที)</span></label>
+        <input type="text" id="dirSearch" class="form-control" placeholder="พิมพ์ รหัส / ชื่อโรงเรียน / ที่อยู่ / ตำบล / อำเภอ..." autocomplete="off" oninput="DIR_LIMIT = DIR_PAGE; renderDir()">
         <div class="table-wrap mt-2">
           <table class="addr-table">
             <thead><tr><th scope="col"><span aria-hidden="true">🏫</span> รหัส / ชื่อสถานศึกษา</th><th scope="col">ที่อยู่</th><th scope="col">อำเภอ</th><th scope="col">ตำบล</th><th scope="col">โทรศัพท์</th><th scope="col"><span class="dir-count-heading"><span aria-hidden="true">👨‍🏫</span> บุคลากร</span><span class="dir-count-heading"><span aria-hidden="true">🎒</span> ผู้เรียน</span></th></tr></thead>
@@ -453,7 +467,7 @@ function showLogin() {
       </div>
     </div>
   </div>
-  <div id="toast" class="toast"></div>`;
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>`;
   restoreSavedLogin();
   loadLoginData();
   initLoginSuggestClose();
@@ -519,6 +533,9 @@ function loginPickInspectionMode(mode) {
 function inspectionModeText(mode) {
   return 'นิเทศทั่วไป';
 }
+const DIR_PAGE = 20;
+let DIR_LIMIT = DIR_PAGE;
+function showMoreDir() { DIR_LIMIT += DIR_PAGE; renderDir(); }
 function renderDir() {
   const body = $('#dirBody');
   if (!body) return;
@@ -532,7 +549,7 @@ function renderDir() {
     (s.form || '').toLowerCase().includes(kw));
   const c = $('#dirCount'); if (c) c.textContent = list.length + ' รายการ';
   if (!list.length) { body.innerHTML = `<tr><td colspan="6" class="text-center text-muted">ไม่พบสถานศึกษา</td></tr>`; return; }
-  body.innerHTML = list.map(s => `
+  body.innerHTML = list.slice(0, DIR_LIMIT).map(s => `
     <tr>
       <td><div class="dir-school"><span class="dir-school-icon" aria-hidden="true">🏫</span><div><b class="oppts">${esc(s.name)}</b><small class="dir-school-code">รหัส ${esc(s.id)}</small><small class="text-muted">${esc(s.form || '')}</small></div></div></td>
       <td data-label="ที่อยู่">${esc(s.address || '-')}</td>
@@ -540,7 +557,7 @@ function renderDir() {
       <td data-label="ตำบล">${esc(s.subdist || '-')}</td>
       <td data-label="โทรศัพท์">${esc(s.phone || '-')}</td>
       <td><div class="dir-counts"><span class="dir-count dir-staff"><span aria-hidden="true">👨‍🏫</span><span class="dir-count-label">บุคลากร </span><b>${numbered(s.staff)}</b></span><span class="dir-count dir-students"><span aria-hidden="true">🎒</span><span class="dir-count-label">ผู้เรียน </span><b>${numbered(s.students)}</b></span></div></td>
-    </tr>`).join('');
+    </tr>`).join('') + (list.length > DIR_LIMIT ? `<tr><td colspan="6" class="text-center"><button type="button" class="btn dir-more" onclick="showMoreDir()">แสดงเพิ่ม (เหลืออีก ${list.length - DIR_LIMIT} แห่ง)</button></td></tr>` : '');
 }
 async function loadLoginData() {
   const st = await post('getStatsPublic');
@@ -580,7 +597,10 @@ async function loadLoginData() {
 function restoreSavedLogin() {
   try {
     const s = JSON.parse(localStorage.getItem(REMEMBER_KEY) || 'null');
-    if (s && s.u) { $('#username').value = s.u; try { $('#password').value = s.p ? decodeURIComponent(escape(atob(s.p))) : ''; } catch(e) { $('#password').value = ''; } $('#rememberPass').checked = true; }
+    if (!s || !s.u) return;
+    if (s.p !== undefined) localStorage.setItem(REMEMBER_KEY, JSON.stringify({ u: s.u })); // ล้างรหัสผ่านที่รุ่นเก่าเคยเก็บไว้
+    $('#username').value = s.u;
+    $('#rememberPass').checked = true;
   } catch (e) {}
 }
 
@@ -612,15 +632,15 @@ function showRegister() {
           <p class="sub-title">ระบบนิเทศออนไลน์ โรงเรียนเอกชน จ.นราธิวาส</p>
         </div>
         <div id="regMsg" class="auth-msg"></div>
-        <label>ชื่อ-นามสกุล</label>
+        <label for="rName">ชื่อ-นามสกุล</label>
         <input type="text" id="rName" class="form-control mb-3">
-        <label>เบอร์โทรศัพท์</label>
+        <label for="rTel">เบอร์โทรศัพท์</label>
         <input type="tel" id="rTel" class="form-control mb-3">
-        <label>Username</label>
+        <label for="rUser">Username</label>
         <input type="text" id="rUser" class="form-control mb-3">
-        <label>Password</label>
+        <label for="rPass">Password</label>
         <input type="password" id="rPass" class="form-control">
-        <label>ยืนยันตัวตน (กันสแปม)</label>
+        <label for="captchaAns">ยืนยันตัวตน (กันสแปม)</label>
         <div class="captcha-row">
           <span id="regCaptchaQ" class="captcha-q">${CAPTCHA_A} ${CAPTCHA_OP} ${CAPTCHA_B} = ?</span>
           <input type="text" id="captchaAns" class="form-control" placeholder="กรอกคำตอบ" autocomplete="off" inputmode="numeric">
@@ -631,7 +651,7 @@ function showRegister() {
       </div>
     </div>
   </div>
-  <div id="toast" class="toast"></div>`;
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>`;
 }
 
 async function doLogin(e) {
@@ -662,7 +682,7 @@ async function doLogin(e) {
     CURRENT_USER = r.userData;
     INSPECTION_MODE = LOGIN_INSPECTION_MODE;
     if ($('#rememberPass') && $('#rememberPass').checked) {
-      localStorage.setItem(REMEMBER_KEY, JSON.stringify({ u, p: btoa(unescape(encodeURIComponent(p))) }));
+      localStorage.setItem(REMEMBER_KEY, JSON.stringify({ u }));
     } else {
       localStorage.removeItem(REMEMBER_KEY);
     }
@@ -712,14 +732,15 @@ async function doRegister(e) {
 function logout() {
   if (typeof confirmDiscardChanges === 'function' && !confirmDiscardChanges()) return;
   if (CURRENT_USER && CURRENT_USER.sessionToken) post('logout', {}, 1);
+  if (typeof resetAreaForm === 'function') resetAreaForm();
   CURRENT_USER = null;
   INSPECTION_MODE = '';
   INSPECTION_SCHOOL_PENDING = '';
   SCHOOLS = []; SELECTED = null; STATE = { answers: {}, notes: {}, multibasic: {}, multiVals: {}, basic: {}, evalMeta: { formType: ROUNDS[0].v, round: "" } };
   if (typeof setFormClean === 'function') setFormClean();
   if (AUTO_SAVE_INTERVAL) clearInterval(AUTO_SAVE_INTERVAL);
-  localStorage.removeItem(REMEMBER_KEY);
   clearDraft();
+  if (typeof clearAreaDraft === 'function') clearAreaDraft();
   showLogin();
 }
 
@@ -828,13 +849,12 @@ function initSidebarSchoolPicker() {
   syncSidebarSchoolPicker(SELECTED ? SELECTED.id : '');
 }
 
-async function startDash() {
-  destroyPinMaps();
+function renderShell() {
   const app = $('#app');
   app.innerHTML = `
     <div class="topbar">
     <div style="display:flex;align-items:center;gap:8px">
-      <button class="hamburger" onclick="toggleSidebar()" id="hamburgerBtn">☰</button>
+      <button class="hamburger" onclick="toggleSidebar()" id="hamburgerBtn" aria-label="เปิดเมนู">☰</button>
       <div class="tb-brand">🏫 <b>${APP_NAME}</b></div>
     </div>
     <div class="tb-user">${esc(CURRENT_USER ? CURRENT_USER.fname : '')} <small class="role">${esc(CURRENT_USER ? CURRENT_USER.role : '')}</small><small class="role mode-role">${esc(inspectionModeText(INSPECTION_MODE))}</small>
@@ -852,11 +872,12 @@ async function startDash() {
           <button class="btn" id="saveFullBtn" onclick="saveResult()">💾 บันทึกผลการนิเทศ</button>
           <button class="btn btn-mini" id="cancelEditBtn" onclick="cancelEdit()" style="display:none;margin-top:6px">↩️ ยกเลิกการแก้ไข</button>
           <button class="btn btn-mini" id="inspectionNextBtn" onclick="nextInspectionSection()" style="margin-top:6px">ถัดไป</button>
-          <button class="btn btn-mini" onclick="backToInspectionMode()" style="margin-top:6px">กลับหน้าแรก</button>
+          <button class="btn btn-mini" onclick="backToInspectionMode()" style="margin-top:6px">เลือกโรงเรียนอื่น</button>
           <button class="btn" onclick="printReport()" style="margin-top:6px">🖨️ พิมพ์/Export PDF</button>
         </div>
       </div>
       <div class="nav">
+        <button class="tb-nav home-btn" onclick="goHome()">🏠 หน้าหลัก</button>
         <button class="tb-nav tab-btn active" data-target="tab-1" onclick="switchTab('tab-1')">📁 ข้อมูลพื้นฐาน</button>
         <button class="tb-nav tab-btn" data-target="tab-2" onclick="switchTab('tab-2')">🏛️ บริหาร/ระบบคุณภาพ</button>
         <button class="tb-nav tab-btn" data-target="tab-3" onclick="switchTab('tab-3')">📚 หลักสูตร/จัดการเรียนรู้</button>
@@ -892,7 +913,24 @@ async function startDash() {
       </div>
     </section>
   </div>
-  <div id="toast" class="toast"></div>`;
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>`;
+  applyInspectionModeUI();
+  window.scrollTo(0, 0);
+}
+
+function goHome() {
+  if (typeof confirmDiscardChanges === 'function' && !confirmDiscardChanges()) return;
+  if (typeof resetAreaForm === 'function') resetAreaForm();
+  SELECTED = null;
+  syncSidebarSchoolPicker('');
+  switchTab('tab-1');
+  showDashboard();
+  if ($('#sidebar')) $('#sidebar').classList.remove('open');
+}
+
+async function startDash() {
+  destroyPinMaps();
+  renderShell();
 
   const r = await post('getSchoolList');
   if (r && r.success) {
@@ -913,69 +951,7 @@ async function startDash() {
 // ============================================================
 async function startDashWithSchool(schoolId) {
   destroyPinMaps();
-  const app = $('#app');
-  app.innerHTML = `
-    <div class="topbar">
-    <div style="display:flex;align-items:center;gap:8px">
-      <button class="hamburger" onclick="toggleSidebar()" id="hamburgerBtn">☰</button>
-      <div class="tb-brand">🏫 <b>${APP_NAME}</b></div>
-    </div>
-    <div class="tb-user">${esc(CURRENT_USER ? CURRENT_USER.fname : '')} <small class="role">${esc(CURRENT_USER ? CURRENT_USER.role : '')}</small><small class="role mode-role">${esc(inspectionModeText(INSPECTION_MODE))}</small>
-      <button class="btn btn-mini" onclick="logout()">ออกจากระบบ</button>
-    </div>
-  </div>
-  <div class="main">
-    <aside class="side" id="sidebar">
-      <div class="side-close"><button onclick="toggleSidebar()">✕ ปิด</button></div>
-      <div class="side-card">
-        <h4>เลือกสถานศึกษา</h4>
-        ${sidebarSchoolPickerHtml()}
-        <div id="pinCard"></div>
-        <div class="side-actions">
-          <button class="btn" id="saveFullBtn" onclick="saveResult()">💾 บันทึกผลการนิเทศ</button>
-          <button class="btn btn-mini" id="cancelEditBtn" onclick="cancelEdit()" style="display:none;margin-top:6px">↩️ ยกเลิกการแก้ไข</button>
-          <button class="btn btn-mini" id="inspectionNextBtn" onclick="nextInspectionSection()" style="margin-top:6px">ถัดไป</button>
-          <button class="btn btn-mini" onclick="backToInspectionMode()" style="margin-top:6px">กลับหน้าแรก</button>
-          <button class="btn" onclick="printReport()" style="margin-top:6px">🖨️ พิมพ์/Export PDF</button>
-        </div>
-      </div>
-      <div class="nav">
-        <button class="tb-nav tab-btn active" data-target="tab-1" onclick="switchTab('tab-1')">📁 ข้อมูลพื้นฐาน</button>
-        <button class="tb-nav tab-btn" data-target="tab-2" onclick="switchTab('tab-2')">🏛️ บริหาร/ระบบคุณภาพ</button>
-        <button class="tb-nav tab-btn" data-target="tab-3" onclick="switchTab('tab-3')">📚 หลักสูตร/จัดการเรียนรู้</button>
-        <button class="tb-nav tab-btn" data-target="tab-4" onclick="switchTab('tab-4')">📊 วัดผล/ผลผู้เรียน</button>
-        <button class="tb-nav tab-btn" data-target="tab-5" onclick="switchTab('tab-5')">🧐 ตรวจเยี่ยมชั้นเรียน</button>
-        <button class="tb-nav tab-btn" data-target="tab-6" onclick="switchTab('tab-6')">🔧 สะท้อนผล/แผนพัฒนา</button>
-        <button class="tb-nav tab-btn" data-target="tab-7" onclick="switchTab('tab-7')">✅ ติดตาม/สรุป</button>
-        <button class="tb-nav tab-btn" data-target="tab-area" onclick="showAreaEvaluation()">🧭 นิเทศทั่วไประดับพื้นที่</button>
-        <button class="tb-nav tab-btn" data-target="tab-files" onclick="showUploadsPanel()">📎 ไฟล์/หลักฐาน</button>
-        <div class="nav-sep"></div>
-        <button class="tb-nav tab-btn" data-target="tab-hist" onclick="showEvalHistory()">📜 ประวัติการนิเทศ</button>
-        <button class="tb-nav tab-btn" data-target="tab-stats" onclick="showStatsPanel()">📊 สถิติระบบ</button>
-        ${CURRENT_USER && CURRENT_USER.role === 'ผู้ดูแลระบบ' ? `<button class="tb-nav tab-btn" data-target="tab-users" onclick="showUsersPanel()">👥 จัดการผู้ใช้</button>` : ''}
-        <button class="tb-nav tab-btn" data-target="tab-info" onclick="showInfo()">ℹ️ วิธีใช้</button>
-      </div>
-    </aside>
-    <section class="content">
-      <div id="scoreBar"></div>
-      <div class="panels">
-        <div id="tab-1" class="panel active"></div>
-        <div id="tab-2" class="panel"></div>
-        <div id="tab-3" class="panel"></div>
-        <div id="tab-4" class="panel"></div>
-        <div id="tab-5" class="panel"></div>
-        <div id="tab-6" class="panel"></div>
-        <div id="tab-7" class="panel"></div>
-        <div id="tab-area" class="panel"><div id="areaWrap"></div></div>
-        <div id="tab-files" class="panel"><div id="filesWrap"></div></div>
-        <div id="tab-hist" class="panel"><div id="histWrap"></div></div>
-        <div id="tab-stats" class="panel"><div id="statsWrap"></div></div>
-        <div id="tab-users" class="panel"><div id="usersWrap"></div></div>
-        <div id="tab-info" class="panel"><div id="infoWrap"></div></div>
-      </div>
-    </section>
-  </div>
-  <div id="toast" class="toast"></div>`;
+  renderShell();
 
   const r = await post('getSchoolList');
   if (r && r.success) {
@@ -1075,20 +1051,15 @@ async function showDashboard() {
     </div>
   `;
   // ข้อมูลร่างล่าสุด (จาก localStorage ไม่ต้องรอ network)
-  try {
-    const raw = localStorage.getItem(AUTO_SAVE_KEY);
-    if (raw) {
-      const draft = JSON.parse(raw);
-      if (draft.schoolId && draft.timestamp) {
-        const school = SCHOOLS.find(s => s.id === draft.schoolId);
-        $('#dashDraft').innerHTML = `
-          <span>📝</span>
-          <div><b>พบข้อมูลร่างล่าสุด</b><small>${esc(school ? school.name : draft.schoolId)} · ${new Date(draft.timestamp).toLocaleString('th')}</small></div>
-          <span class="btn btn-mini">กู้คืน →</span>`;
-        $('#dashDraft').onclick = () => resumeDraft(draft.schoolId);
-      }
-    }
-  } catch(e) {}
+  const draft = typeof readAreaDraft === 'function' ? readAreaDraft() : null;
+  if (draft) {
+    const school = SCHOOLS.find(s => s.id === draft.schoolId);
+    $('#dashDraft').innerHTML = `
+      <span>📝</span>
+      <div><b>มีแบบนิเทศที่ยังไม่ได้บันทึก</b><small>${esc(school ? school.name : draft.schoolId)} · ${esc(new Date(draft.timestamp).toLocaleString('th'))}</small></div>
+      <button type="button" class="btn btn-mini">ทำต่อ →</button>`;
+    $('#dashDraft').onclick = () => resumeDraft(draft.schoolId);
+  }
   // โหลดสถิติจริงแล้วเติมตัวเลข (เฉพาะ id ที่มี — ถ้า race ทับไปแล้วก็ข้าม)
   const stats = await post('getStatsSchool');
   const d = (stats && stats.success) ? stats.data : null;
@@ -1123,6 +1094,8 @@ async function showDashboard() {
 // ============================================================
 function startInspection() {
   if (typeof confirmDiscardChanges === 'function' && !confirmDiscardChanges()) return;
+  if (typeof resetAreaForm === 'function') resetAreaForm();
+  switchTab('tab-1');
   const preselectedMode = 'general';
   INSPECTION_MODE = preselectedMode;
   // แสดงขั้นตอนเลือกโหมดก่อนเลือกสถานศึกษา
@@ -1158,22 +1131,29 @@ function renderInspectionSchoolStep() {
   root.innerHTML = `<div class="dash-section">
     <h3>เลือกสถานศึกษา</h3>
     <p class="hint">ขั้นตอนที่ 2 จาก 2 · แตะสถานศึกษา ระบบจะเปิดแบบบันทึกให้อัตโนมัติ</p>
-    <div class="school-pick-grid">
-      ${SCHOOLS.map(s => `
-        <div class="school-pick-card ${INSPECTION_SCHOOL_PENDING === s.id ? 'selected' : ''}" onclick="selectInspectionSchool('${esc(s.id)}')">
-          <div class="school-pick-icon">🏫</div>
-          <div class="school-pick-name">${esc(s.name)}</div>
-          <div class="school-pick-dist">${esc(s.dist || '-')} · ${esc(s.subdist || '-')}</div>
-          <div class="school-pick-form">${esc(s.form || '-')}</div>
-        </div>
-      `).join('')}
-      ${!SCHOOLS.length ? '<div class="empty">ยังไม่มีข้อมูลสถานศึกษาในระบบ</div>' : ''}
-    </div>
+    <input type="search" id="inspectionSchoolSearch" class="form-control" aria-label="ค้นหาสถานศึกษา" placeholder="พิมพ์ชื่อโรงเรียน / รหัส / อำเภอ / ตำบล" autocomplete="off" oninput="renderSchoolCards(this.value)">
+    <div class="school-pick-grid" id="schoolPickGrid" style="margin-top:12px"></div>
     <div class="form-actions" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:16px">
-      <button class="btn btn-primary" type="button" onclick="nextToInspectionRecording()" ${INSPECTION_SCHOOL_PENDING ? '' : 'disabled'}>ถัดไป</button>
-      <button class="btn" type="button" onclick="backToInspectionMode()">กลับหน้าแรก</button>
+      <button class="btn" type="button" onclick="goHome()">กลับหน้าหลัก</button>
     </div>
   </div>`;
+  renderSchoolCards('');
+}
+
+const SCHOOL_CARD_LIMIT = 24;
+function renderSchoolCards(query) {
+  const grid = el('schoolPickGrid');
+  if (!grid) return;
+  const list = filterSidebarSchools(query);
+  grid.innerHTML = list.slice(0, SCHOOL_CARD_LIMIT).map(s => `
+    <button type="button" class="school-pick-card" onclick="selectInspectionSchool('${esc(s.id)}')">
+      <span class="school-pick-icon" aria-hidden="true">🏫</span>
+      <span class="school-pick-name">${esc(s.name)}</span>
+      <span class="school-pick-dist">${esc(s.dist || '-')} · ${esc(s.subdist || '-')}</span>
+      <span class="school-pick-form">${esc(s.form || '-')}</span>
+    </button>`).join('') +
+    (list.length > SCHOOL_CARD_LIMIT ? `<div class="empty">แสดง ${SCHOOL_CARD_LIMIT} จาก ${list.length} แห่ง พิมพ์ค้นหาเพื่อให้พบเร็วขึ้น</div>` : '') +
+    (!list.length ? `<div class="empty">${SCHOOLS.length ? 'ไม่พบสถานศึกษาที่ค้นหา' : 'ยังไม่มีข้อมูลสถานศึกษาในระบบ'}</div>` : '');
 }
 
 function selectInspectionSchool(id) {
@@ -1218,10 +1198,12 @@ function chooseInspectionMode(mode) {
 
 function applyInspectionModeUI() {
   const generalOnly = true;
-  const fullTabs = ['tab-1','tab-2','tab-3','tab-4','tab-5','tab-6','tab-7','tab-files','tab-hist','tab-stats','tab-users'];
+  const fullTabs = ['tab-1','tab-2','tab-3','tab-4','tab-5','tab-6','tab-7']; // แท็บของแบบเต็มรูปแบบที่ปิดอยู่
   document.querySelectorAll('.tab-btn').forEach(btn => {
     if (fullTabs.includes(btn.dataset.target)) btn.style.display = generalOnly ? 'none' : '';
   });
+  const scoreBar = $('#scoreBar');
+  if (scoreBar) scoreBar.style.display = generalOnly ? 'none' : ''; // คะแนนของแบบเต็มรูปแบบ ไม่เกี่ยวกับแบบทั่วไป
   const saveFull = $('#saveFullBtn');
   if (saveFull) saveFull.style.display = generalOnly ? 'none' : '';
   const nextBtn = $('#inspectionNextBtn');

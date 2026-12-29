@@ -60,7 +60,7 @@ else {
     strengths = @('จุดแข็งทดสอบ'); develop = @('ประเด็นพัฒนาทดสอบ'); support = @(); agreements = @()
     fiveQ = @{}; comment = ''; evalDate = (Get-Date -Format 'yyyy-MM-dd')
   }
-  $save = Post @{ action = 'saveSchoolEvaluation'; payload = @{ supervisor = 'ทดสอบระบบอัตโนมัติ'; schoolData = $sch; evalData = $eval } }
+  $save = Post @{ action = 'saveSchoolEvaluation'; payload = @{ supervisor = 'ทดสอบระบบอัตโนมัติ'; requestId = [guid]::NewGuid().ToString(); schoolBase = $sch; schoolData = $sch; evalData = $eval } }
   Log "success=$($save.success) | $($save.message)"
   if (-not $save.success) { throw "CREATE failed" }
 
@@ -73,7 +73,7 @@ else {
 
   Write-Host "=== [4] UPDATE (editRow=$rowNo -> 35/44=80% = ดีมาก) ===" -ForegroundColor Cyan
   $eval.level = 'ดีมาก'; $eval.totalScore = 35; $eval.pct = 80; $eval.s1 = 35
-  $u = Post @{ action = 'saveSchoolEvaluation'; payload = @{ supervisor = 'ทดสอบระบบอัตโนมัติ'; editRow = [string]$rowNo; schoolData = $sch; evalData = $eval } }
+  $u = Post @{ action = 'saveSchoolEvaluation'; payload = @{ supervisor = 'ทดสอบระบบอัตโนมัติ'; editRow = [string]$rowNo; editTimestamp = [string]$p1.timestamp; schoolBase = $sch; schoolData = $sch; evalData = $eval } }
   Log "success=$($u.success) | lastEdit=$($u.lastEdit) by $($u.lastEditor)"
   $h2 = Post @{ action = 'getSchoolEvaluations'; payload = [string]$c.id }
   $p2 = @($h2.data)[0]
@@ -91,7 +91,7 @@ else {
   if ($lg.success -and $lg.userData.role -eq 'ผู้ดูแลระบบ') {
     $bad = Post @{ action = 'deleteSchoolEvaluation'; payload = @{ id = [string]$c.id; row = 999999 } }
     Log "delete wrong-row success=$($bad.success) (expect False) | $($bad.message)"
-    $del = Post @{ action = 'deleteSchoolEvaluation'; payload = @{ id = [string]$c.id; row = $rowNo } }
+    $del = Post @{ action = 'deleteSchoolEvaluation'; payload = @{ id = [string]$c.id; row = $rowNo; timestamp = [string]$p1.timestamp } }
     Log "delete row ${rowNo}: success=$($del.success) | $($del.message)"
   } else {
     Write-Host "  !! ไม่มีสิทธิ์ admin - ข้าม (ข้อมูลทดสอบยังอยู่ใน DATA_SCHOOL!)" -ForegroundColor Yellow
